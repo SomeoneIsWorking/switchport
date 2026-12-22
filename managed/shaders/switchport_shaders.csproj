@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>SwitchPort</RootNamespace>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../interop/*.cs" />
+    <Compile Include="*.cs" />
+    <ProjectReference Include="../../external/ryujinx-shader/src/Ryujinx.Graphics.Shader/Ryujinx.Graphics.Shader.csproj" />
+  </ItemGroup>
+</Project>

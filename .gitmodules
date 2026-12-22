@@ -1,0 +1,12 @@
+[submodule "external/ryujinx-shader"]
+	path = external/ryujinx-shader
+	url = https://github.com/SomeoneIsWorking/ryujinx-shader.git
+[submodule "external/libhac"]
+	path = external/libhac
+	url = https://github.com/SomeoneIsWorking/libhac-reader.git
+[submodule "external/dynarmic"]
+	path = external/dynarmic
+	url = https://github.com/azahar-emu/dynarmic.git
+[submodule "external/boost"]
+	path = external/boost
+	url = https://github.com/azahar-emu/ext-boost.git

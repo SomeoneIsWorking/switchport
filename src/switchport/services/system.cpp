@@ -1,0 +1,76 @@
+#include "switchport/services/system.h"
+
+#include "switchport/services/accounts.h"
+#include "switchport/services/add_ons.h"
+#include "switchport/services/applet.h"
+#include "switchport/services/controllers.h"
+#include "switchport/services/display.h"
+#include "switchport/services/files.h"
+#include "switchport/services/network.h"
+#include "switchport/services/settings.h"
+#include "switchport/services/time.h"
+
+#include <lucent/log.h>
+
+namespace switchport::services {
+
+namespace {
+
+inline constexpr Result kNotRegistered{21, 7};
+
+class ServiceManager final : public ipc::Service {
+public:
+    explicit ServiceManager(const System& system) : Service("sm:") {
+        accept(0, "RegisterClient");
+        on(1, "GetServiceHandle", [&system](ipc::Request& request) {
+            const auto packed = request.in<std::array<char, 8>>();
+            const std::string name(packed.data(), strnlen(packed.data(), packed.size()));
+            auto service = system.open(name);
+            if (service == nullptr) {
+                lucent::error("services", "the program asked for {}, which is not there", name);
+                return kNotRegistered;
+            }
+            request.move_object(std::move(service));
+            return kSuccess;
+        });
+        accept(4, "DetachClient");
+    }
+};
+
+} // namespace
+
+System::System(SystemOptions options, const loader::GamePackages& packages, input::ControllerSource& controllers)
+    : options_(std::move(options)) {
+    const auto saves = std::make_shared<SaveStore>(options_.save_folder);
+    const auto clock = std::make_shared<Clock>();
+    const auto pads = std::make_shared<ControllerPanel>(controllers);
+    provide("set:", [this] { return create_settings(options_.language); });
+    provide("apm", [] { return create_performance_manager(); });
+    provide("appletOE", [this, saves] { return create_application_proxies(options_, saves); });
+    provide("acc:u0", [this] { return create_accounts(options_.user_name); });
+    provide("aoc:u", [this, &packages] { return create_add_ons(options_.program_id, packages.add_ons()); });
+    provide("fsp-srv", [this, saves, &packages] { return create_file_systems(options_.program_id, packages, saves); });
+    provide("hid", [pads] { return create_controllers(pads); });
+    provide("nifm:u", [] { return create_network(); });
+    provide("pctl", [] { return create_parental_control(); });
+    provide("pctl:a", [] { return create_parental_control(); });
+    provide("time:u", [clock] { return create_time(clock); });
+    provide("vi:u", [this] { return create_display(options_.display_width, options_.display_height); });
+}
+
+System::~System() = default;
+
+std::shared_ptr<ipc::Session> System::connect(std::string_view port) const {
+    return port == "sm:" ? std::make_shared<ipc::Session>(std::make_shared<ServiceManager>(*this)) : nullptr;
+}
+
+void System::provide(std::string name, CreateService create) {
+    services_[std::move(name)] = std::move(create);
+}
+
+std::shared_ptr<ipc::Service> System::open(const std::string& name) const {
+    const auto found = services_.find(name);
+    return found == services_.end() ? nullptr : found->second();
+}
+
+} // namespace switchport::services

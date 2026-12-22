@@ -1,0 +1,7 @@
+build/
+scratch/
+env-assets/
+bin/
+obj/
+__pycache__/
+.venv/

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>SwitchPort</RootNamespace>
+    <PublishAot>false</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../packages/GamePackages.cs" />
+    <Compile Include="*.cs" />
+    <ProjectReference Include="../../external/libhac/src/LibHac/LibHac.csproj" />
+  </ItemGroup>
+</Project>

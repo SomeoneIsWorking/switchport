@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Microsoft.DotNet.ILCompiler": {
+        "type": "Direct",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "ZIG6XUZ+c1V0eZrWY9QFtRcbltESOablZvp2BKpVrzkeYiCB1YINHuaoJ/xpKQErozS8LJjuGq26KhQU1yW7sA=="
+      },
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[10.0.15, )",
+        "resolved": "10.0.15",
+        "contentHash": "l8dQQBb26k68WnPrdGOosrzFkCnZZYphmVVkv/bJju2Pv2OYakCDAHr+lSDmMlI51PmxmBdmJ/ss164dNCUwzA=="
+      },
+      "ryujinx.common": {
+        "type": "Project"
+      },
+      "ryujinx.graphics.shader": {
+        "type": "Project",
+        "dependencies": {
+          "Ryujinx.Common": "[1.0.0, )",
+          "Spv.Generator": "[1.0.0, )"
+        }
+      },
+      "Ryujinx.LibHac": {
+        "type": "Project"
+      },
+      "spv.generator": {
+        "type": "Project"
+      }
+    },
+    "net10.0/linux-x64": {}
+  }
+}

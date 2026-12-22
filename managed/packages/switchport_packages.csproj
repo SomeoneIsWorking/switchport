@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <RootNamespace>SwitchPort</RootNamespace>
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../interop/*.cs" />
+    <Compile Include="*.cs" />
+    <ProjectReference Include="../../external/libhac/src/LibHac/LibHac.csproj" />
+  </ItemGroup>
+</Project>

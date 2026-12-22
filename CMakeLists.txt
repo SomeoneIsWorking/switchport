@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.24)
+project(switchport LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT TARGET lucent::lucent)
+  set(SWITCHPORT_LUCENT_DIR "" CACHE PATH "Lucent checkout")
+  if(NOT SWITCHPORT_LUCENT_DIR)
+    message(FATAL_ERROR "set -DSWITCHPORT_LUCENT_DIR=<lucent>")
+  endif()
+  add_subdirectory("${SWITCHPORT_LUCENT_DIR}" "${CMAKE_BINARY_DIR}/lucent" EXCLUDE_FROM_ALL)
+endif()
+
+# dynarmic looks for Boost's headers through CMake's own module.
+set(CMAKE_POLICY_DEFAULT_CMP0167 OLD)
+set(Boost_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/boost" CACHE PATH "" FORCE)
+set(DYNARMIC_FRONTENDS "A64" CACHE STRING "" FORCE)
+set(DYNARMIC_TESTS OFF CACHE BOOL "" FORCE)
+set(DYNARMIC_USE_BUNDLED_EXTERNALS ON CACHE BOOL "" FORCE)
+set(DYNARMIC_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/dynarmic EXCLUDE_FROM_ALL)
+
+find_package(Vulkan REQUIRED)
+find_package(SDL3 REQUIRED CONFIG)
+find_package(Threads REQUIRED)
+
+set(SWITCHPORT_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/managed/lib" CACHE PATH
+    "Folder of the native libraries tools/build_managed.py publishes")
+
+file(GLOB_RECURSE SWITCHPORT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/switchport/*.cpp")
+add_library(switchport STATIC ${SWITCHPORT_SOURCES})
+add_library(switchport::switchport ALIAS switchport)
+target_include_directories(switchport PUBLIC src PRIVATE external/dynarmic/src external/nvn)
+target_compile_options(switchport PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(switchport
+  PUBLIC lucent::lucent Vulkan::Headers
+  PRIVATE dynarmic SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS}
+          "${SWITCHPORT_MANAGED_DIR}/switchport_packages.so"
+          "${SWITCHPORT_MANAGED_DIR}/switchport_shaders.so")

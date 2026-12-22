@@ -1,0 +1,239 @@
+#include "switchport/kernel/process.h"
+
+#include "switchport/kernel/supervisor.h"
+
+#include <lucent/log.h>
+
+#include <algorithm>
+#include <cstring>
+#include <format>
+#include <stdexcept>
+
+namespace switchport::kernel {
+
+namespace {
+
+inline constexpr std::uint64_t kStubBytes = memory::kPageSize * 16;
+inline constexpr std::uint64_t kStubSize = 8;
+inline constexpr std::uint64_t kThreadLocalSlot = 0x200;
+/// Horizon's own calls end at 0xFF; numbers from here on are host functions.
+inline constexpr std::uint32_t kFirstHostCall = 0x100;
+inline constexpr std::uint32_t kReturnInstruction = 0xD65F03C0;
+inline constexpr std::size_t kMaxCallDepth = 24;
+inline constexpr Handle kCurrentThread = 0xFFFF8000;
+
+constexpr std::uint32_t supervisor_instruction(std::uint32_t number) {
+    return 0xD4000001U | number << 5U;
+}
+
+} // namespace
+
+Process::Process(ProcessOptions options, ConnectPort connect_port)
+    : options_(options), connect_port_(std::move(connect_port)),
+      scheduler_([this](std::size_t core, Thread& thread) { run_thread(core, thread); }, [this](std::size_t core) { cores_[core]->stop(); }) {
+    const memory::Range& code = memory_.code();
+    cpu::CoreEvents& events = *this;
+    for (std::size_t index = 0; index < kCoreCount; ++index) {
+        cores_[index] = std::make_unique<cpu::Core>(index, exclusives_, events, code.base, code.end());
+    }
+    next_stub_ = code.end() - kStubBytes;
+    memory_.commit(next_stub_, kStubBytes, memory::Kind::Shared, memory::kRead | memory::kWrite);
+    next_tls_ = memory_.thread_local_storage().base;
+}
+
+Process::~Process() {
+    stop();
+    scheduler_.shut_down();
+}
+
+std::uint32_t Process::add_host_function(std::string name, HostFunction function) {
+    host_functions_.push_back({std::move(name), std::move(function)});
+    return static_cast<std::uint32_t>(host_functions_.size() - 1);
+}
+
+void Process::write_stub(std::uint64_t address, std::uint32_t index) {
+    const std::array<std::uint32_t, 2> code = {supervisor_instruction(kFirstHostCall + index), kReturnInstruction};
+    std::memcpy(reinterpret_cast<void*>(address), code.data(), sizeof(code)); // NOLINT(performance-no-int-to-ptr)
+}
+
+std::uint64_t Process::expose(std::string name, HostFunction function) {
+    const std::uint64_t address = next_stub_;
+    next_stub_ += kStubSize;
+    if (next_stub_ > memory_.code().end()) {
+        throw std::length_error("no room for more host functions");
+    }
+    write_stub(address, add_host_function(std::move(name), std::move(function)));
+    return address;
+}
+
+void Process::replace(std::uint64_t address, std::string name, HostFunction function) {
+    const std::uint64_t page = address & ~(memory::kPageSize - 1);
+    const std::uint32_t permission = memory_.query(page).permission;
+    memory_.protect(page, memory::kPageSize * 2, memory::kRead | memory::kWrite);
+    write_stub(address, add_host_function(std::move(name), std::move(function)));
+    memory_.protect(page, memory::kPageSize * 2, permission);
+}
+
+void Process::add_module(Module module) {
+    modules_.push_back(std::move(module));
+}
+
+std::string Process::locate(std::uint64_t address) const {
+    for (const Module& module : modules_) {
+        if (address >= module.base && address < module.base + module.size) {
+            return std::format("{}+{:#x}", module.name, address - module.base);
+        }
+    }
+    return std::format("{:#x}", address);
+}
+
+void Process::start(std::uint64_t entry) {
+    const memory::Range& stacks = memory_.stack();
+    const std::uint64_t stack_base = stacks.end() - options_.main_stack_size - memory::kPageSize;
+    memory_.commit(stack_base, options_.main_stack_size, memory::Kind::Stack, memory::kRead | memory::kWrite);
+    const auto thread = create_thread(entry, 0, stack_base + options_.main_stack_size, options_.main_priority, options_.main_core);
+    thread->context.x[1] = add_handle(thread);
+    thread->handle = static_cast<Handle>(thread->context.x[1]);
+    scheduler_.start_cores();
+    scheduler_.start(*thread);
+}
+
+void Process::wait() {
+    std::unique_lock lock(end_mutex_);
+    ended_.wait(lock, [this] { return stopping_.load(); });
+}
+
+void Process::stop() {
+    {
+        const std::lock_guard lock(end_mutex_);
+        stopping_ = true;
+    }
+    ended_.notify_all();
+}
+
+std::shared_ptr<Thread> Process::create_thread(std::uint64_t entry, std::uint64_t argument, std::uint64_t stack_top, int priority,
+                                               int core) {
+    auto thread = std::make_shared<Thread>();
+    {
+        const std::lock_guard lock(threads_mutex_);
+        if (next_tls_ % memory::kPageSize == 0) {
+            memory_.commit(next_tls_, memory::kPageSize, memory::Kind::ThreadLocal, memory::kRead | memory::kWrite);
+        }
+        thread->tls = next_tls_;
+        next_tls_ += kThreadLocalSlot;
+    }
+    thread->entry = entry;
+    thread->context.x[0] = argument;
+    thread->context.pc = entry;
+    thread->context.sp = stack_top;
+    thread->context.tpidrro = thread->tls;
+    thread->base_priority = thread->priority = priority;
+    thread->ideal_core = thread->core = core;
+    thread->affinity = std::uint64_t{1} << core;
+    scheduler_.add(thread);
+    return thread;
+}
+
+Thread& Process::current(const cpu::Core& core) const {
+    return *current_[core.index()];
+}
+
+std::shared_ptr<Thread> Process::thread_of(const cpu::Core& core, Handle handle) const {
+    if (handle == kCurrentThread) {
+        return scheduler_.find_thread(current(core).id);
+    }
+    return object<Thread>(handle);
+}
+
+Handle Process::add_handle(std::shared_ptr<Object> object) {
+    const std::lock_guard lock(handles_mutex_);
+    return handles_.add(std::move(object));
+}
+
+bool Process::close_handle(Handle handle) {
+    std::shared_ptr<Object> closed;
+    const std::lock_guard lock(handles_mutex_);
+    closed = handles_.find(handle);
+    return handles_.close(handle);
+}
+
+void Process::invalidate_code(std::uint64_t base, std::uint64_t size) {
+    for (const auto& core : cores_) {
+        core->invalidate_code(base, size);
+    }
+}
+
+void Process::run_thread(std::size_t index, Thread& thread) {
+    cpu::Core& core = *cores_[index];
+    current_[index] = &thread;
+    if (thread.wake_x0) {
+        thread.context.x[0] = *std::exchange(thread.wake_x0, std::nullopt);
+    }
+    if (thread.wake_x1) {
+        thread.context.x[1] = *std::exchange(thread.wake_x1, std::nullopt);
+    }
+    core.load(thread.context);
+    core.run();
+    core.save(thread.context);
+}
+
+void Process::supervisor_call(cpu::Core& core, std::uint32_t number) {
+    if (number >= kFirstHostCall && number - kFirstHostCall < host_functions_.size()) {
+        host_functions_[number - kFirstHostCall].function(core);
+        return;
+    }
+    kernel::supervisor_call(*this, core, number);
+}
+
+void Process::fault(cpu::Core& core, std::uint64_t pc, std::uint64_t address, const char* what) {
+    report_fault(core, std::format("{} {:#x} at {}", what, address, locate(pc)));
+}
+
+std::string Process::call_chain(std::uint64_t pc, std::uint64_t link, std::uint64_t frame) const {
+    std::string text = std::format("  {}\n  {}\n", locate(pc), locate(link));
+    for (std::size_t depth = 0; depth < kMaxCallDepth && frame != 0 && frame % 8 == 0; ++depth) {
+        std::array<std::uint64_t, 2> record{};
+        if (!memory_.try_read(frame, record.data(), sizeof(record))) {
+            break;
+        }
+        text += std::format("  {}\n", locate(record[1]));
+        if (record[0] <= frame) {
+            break;
+        }
+        frame = record[0];
+    }
+    return text;
+}
+
+void Process::report_fault(cpu::Core& core, std::string_view what) {
+    if (stopping_) {
+        core.stop();
+        return;
+    }
+    std::string registers;
+    for (std::size_t index = 0; index < 31; ++index) {
+        registers += std::format("x{:<2} {:#018x}{}", index, core.x(index), index % 4 == 3 ? "\n" : "  ");
+    }
+    lucent::error("kernel", "thread #{} stopped: {}\n{}sp {:#x}\ncall chain:\n{}threads:\n{}", current(core).id, what, registers, core.sp(),
+                  call_chain(core.pc(), core.x(30), core.x(29)), describe());
+    core.stop();
+    stop();
+}
+
+std::string Process::describe() const {
+    std::string text;
+    scheduler_.visit_threads([&](const Thread& thread) {
+        static constexpr std::array kStates = {"created", "ready", "running", "waiting", "finished"};
+        static constexpr std::array kReasons = {"", "sleep", "objects", "mutex", "condition", "address", "host"};
+        const bool running = thread.state == ThreadState::Running;
+        text += std::format("#{} {} prio {} core {} {} {} ran {} ms\n", thread.id, locate(thread.entry), thread.priority, thread.core,
+                            kStates[static_cast<std::size_t>(thread.state)], kReasons[static_cast<std::size_t>(thread.wait)],
+                            thread.run_ticks * 1000 / cpu::kTicksPerSecond);
+        if (!running) {
+            text += call_chain(thread.context.pc, thread.context.x[30], thread.context.x[29]);
+        }
+    });
+    return text;
+}
+
+} // namespace switchport::kernel
