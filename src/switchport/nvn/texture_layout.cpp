@@ -173,6 +173,7 @@ std::uint64_t TextureLayout::walk_levels(unsigned block_height_log2, unsigned bl
     const unsigned tile_height = dimensions == 2 && shape_.packaged == 0 ? sparse_block_height_log2(bytes) : block_height_log2;
     const std::uint32_t tile_gobs = packaged_width != 0 ? 1U << packaged_width : std::max(128U >> (tile_height + block_depth_log2), 1U);
     bool tiled = shape_.sparse() || packaged_width != 0;
+    tile_ = {.gobs_wide = tile_gobs, .height_log2 = tile_height, .depth_log2 = block_depth_log2, .levels = 0};
 
     std::uint64_t offset = 0;
     for (std::uint32_t level = 0; level < std::clamp<std::uint32_t>(shape_.levels, 1, kMaxLevels); ++level) {
@@ -185,6 +186,7 @@ std::uint64_t TextureLayout::walk_levels(unsigned block_height_log2, unsigned bl
         tiled = tiled && row_bytes >= tile_gobs * kGobWidth && rows >= kGobRows << tile_height && slices >= 1U << block_depth_log2;
         if (tiled) {
             gobs_wide = static_cast<std::uint32_t>(align_up(gobs_wide, tile_gobs));
+            ++tile_.levels;
         }
         levels_[level] = {.offset = offset,
                           .gobs_wide = gobs_wide,
@@ -206,6 +208,19 @@ std::uint64_t TextureLayout::walk_levels(unsigned block_height_log2, unsigned bl
         offset = align_up(offset, unit);
     }
     return offset;
+}
+
+NVNtextureSparseTileLayout TextureLayout::sparse_tiles() const {
+    NVNtextureSparseTileLayout tiles{};
+    if (shape_.sparse()) {
+        const SampleGrid grid = sample_grid(shape_.samples);
+        const unsigned dimensions = shape_.dimensions();
+        tiles.numTiledLevels = static_cast<int>(tile_.levels);
+        tiles.tileWidth = static_cast<int>(tile_.gobs_wide * kGobWidth / format_.block_bytes * format_.block_width / grid.x);
+        tiles.tileHeight = dimensions >= 2 ? static_cast<int>((kGobRows << tile_.height_log2) * format_.block_height / grid.y) : 1;
+        tiles.tileDepth = dimensions == 3 ? 1 << tile_.depth_log2 : 1;
+    }
+    return tiles;
 }
 
 template <typename Copy>

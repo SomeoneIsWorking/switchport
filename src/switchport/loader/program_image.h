@@ -41,6 +41,8 @@ struct ProgramMetadata {
     std::uint32_t main_stack_size = 0;
     int main_priority = 0;
     int main_core = 0;
+    /// Services the console lets the program use; one ending in '*' stands for all that start so.
+    std::vector<std::string> services;
 };
 
 [[nodiscard]] ProgramMetadata parse_metadata(std::span<const std::uint8_t> file);

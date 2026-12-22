@@ -67,6 +67,11 @@ public:
     /// For a host function: when it returns, the guest runs `function` before going back to the caller.
     static void continue_in(cpu::Core& core, std::uint64_t function, std::initializer_list<std::uint64_t> arguments);
 
+    /// Where the program looks for what the system says about a fault; it also leaves notes there.
+    [[nodiscard]] std::uint64_t exception_context() const {
+        return exception_context_;
+    }
+
     void add_module(Module module);
     [[nodiscard]] const std::vector<Module>& modules() const {
         return modules_;
@@ -126,6 +131,7 @@ private:
     std::vector<Module> modules_;
     std::vector<HostEntry> host_functions_;
     std::uint64_t next_stub_ = 0;
+    std::uint64_t exception_context_ = 0;
     std::uint64_t next_tls_ = 0;
     std::mutex threads_mutex_;
     std::atomic<bool> stopping_{false};

@@ -10,7 +10,8 @@ concept lives.
 
 ## Build
 
-Clang, CMake 3.24, Ninja, the .NET 10 SDK, and the development packages of Vulkan and SDL3.
+Clang, CMake 3.24, Ninja, the .NET 10 SDK, and the development packages of Vulkan (headers, loader, utility libraries)
+and SDL3.
 
 ```sh
 git submodule update --init --recursive
@@ -21,7 +22,7 @@ cmake --build build/agent
 
 ## Built from
 
-dynarmic (0BSD), LibHac (MIT) and Ryubing's shader translator (MIT) are pinned submodules. `external/nvn/nvn.h` is
+dynarmic (0BSD), Opus (BSD), LibHac (MIT) and Ryubing's shader translator (MIT) are pinned submodules. `external/nvn/nvn.h` is
 h1k421's reconstruction of the NVN types (MIT). nxnative (MIT) is prior art for many findings about NVN and the system
 services, named where they are used.
 

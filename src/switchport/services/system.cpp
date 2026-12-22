@@ -9,16 +9,21 @@
 #include "switchport/services/guest_log.h"
 #include "switchport/services/internet.h"
 #include "switchport/services/network.h"
+#include "switchport/services/opus.h"
 #include "switchport/services/settings.h"
+#include "switchport/services/sound.h"
 #include "switchport/services/time.h"
 
 #include <lucent/log.h>
+
+#include <algorithm>
 
 namespace switchport::services {
 
 namespace {
 
 inline constexpr Result kNotRegistered{21, 7};
+inline constexpr Result kNotAllowed{21, 8};
 
 class ServiceManager final : public ipc::Service {
 public:
@@ -27,9 +32,15 @@ public:
         on(1, "GetServiceHandle", [&system](ipc::Request& request) {
             const auto packed = request.in<std::array<char, 8>>();
             const std::string name(packed.data(), strnlen(packed.data(), packed.size()));
+            if (!system.allows(name)) {
+                // The reader finds the result behind a handle, so there is always one.
+                request.reply_moves.push_back(0);
+                return kNotAllowed;
+            }
             auto service = system.open(name);
             if (service == nullptr) {
                 lucent::error("services", "the program asked for {}, which is not there", name);
+                request.reply_moves.push_back(0);
                 return kNotRegistered;
             }
             request.move_object(std::move(service));
@@ -53,7 +64,10 @@ System::System(SystemOptions options, const loader::GamePackages& packages, inpu
     provide("appletOE", [this, saves] { return create_application_proxies(options_, saves); });
     provide("acc:u0", [this] { return create_accounts(options_.user_name); });
     provide("aoc:u", [this, &packages] { return create_add_ons(options_.program_id, packages.add_ons()); });
+    provide("audout:u", [this] { return create_audio_outputs(options_.audible); });
+    provide("audren:u", [this] { return create_audio_renderers(options_.audible); });
     provide("fsp-srv", [this, saves, &packages] { return create_file_systems(options_.program_id, packages, saves); });
+    provide("hwopus", [] { return create_opus_decoders(); });
     provide("hid", [pads] { return create_controllers(pads); });
     provide("bsd:u", [] { return create_sockets(); });
     provide("sfdnsres", [] { return create_name_lookup(); });
@@ -76,6 +90,12 @@ std::shared_ptr<ipc::Session> System::connect(std::string_view port) const {
 
 void System::provide(std::string name, CreateService create) {
     services_[std::move(name)] = std::move(create);
+}
+
+bool System::allows(std::string_view name) const {
+    return std::ranges::any_of(options_.allowed_services, [name](std::string_view allowed) {
+        return allowed.ends_with('*') ? name.starts_with(allowed.substr(0, allowed.size() - 1)) : name == allowed;
+    });
 }
 
 std::shared_ptr<ipc::Service> System::open(const std::string& name) const {

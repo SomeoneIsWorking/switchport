@@ -46,6 +46,8 @@ Game::Game(const GameOptions& options, input::ControllerSource& controllers) : p
                                                                          .language = options.language,
                                                                          .user_name = options.user_name,
                                                                          .save_folder = options.save_folder,
+                                                                         .allowed_services = metadata.services,
+                                                                         .audible = !options.hidden,
                                                                          .display_width = options.display_width,
                                                                          .display_height = options.display_height},
                                                  packages_, controllers);
@@ -57,6 +59,15 @@ Game::Game(const GameOptions& options, input::ControllerSource& controllers) : p
                                                                         .main_stack_size = metadata.main_stack_size},
                                                  [this](std::string_view port) { return system_->connect(port); });
     load_modules();
+    graphics_ = std::make_unique<nvn::Driver>(*process_, [this](std::string_view name) { return find_export(name); });
+}
+
+Game::~Game() {
+    // Guest threads use the graphics driver and the services, whose threads use the guest's memory.
+    process_->stop();
+    process_->scheduler().shut_down();
+    graphics_.reset();
+    system_.reset();
 }
 
 void Game::load_modules() {

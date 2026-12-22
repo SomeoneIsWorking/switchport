@@ -539,6 +539,8 @@ void get_info(const Call& call) {
     case IdleTicks:
     case SystemResourceUsed:
     case UserExceptionContext:
+        value = call.process.exception_context();
+        break;
     case AliasExtraSize:
         break;
     default:

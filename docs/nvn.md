@@ -1,0 +1,42 @@
+# NVN on Vulkan
+
+`nvn/driver.h` takes the place of `nvnBootstrapLoader` in the guest SDK. Every function the program looks up is a host
+function working on the program's own NVN objects (`nvn/objects.h`).
+
+## Data flow
+
+1. The program's threads fill command buffers. `CommandRecorder` keeps the commands as plain values on the host and
+   only counts the guest's command memory; `RecordingStore` keeps a finished recording until something else is recorded
+   over the same command memory.
+2. `nvnQueueSubmitCommands` numbers the fences inside and posts the recordings to the `RenderThread`.
+3. `Renderer` runs them into a `GpuStream` batch. A batch goes to the graphics card at a flush, a present, or after a
+   number of draws; its finished actions reach the fences.
+4. `Presenter` times pictures like the console's display and shows them.
+
+## Memory
+
+| Pool | On the host |
+|---|---|
+| The CPU may touch it | The guest's own memory, imported into Vulkan |
+| No CPU access | A buffer on the graphics card, filled from the guest memory at first use |
+| Virtual | Addresses only, with a table of what is mapped where |
+
+- A texture is a Vulkan image filled from its storage. Storage the CPU may write is compared by hash once a frame, at
+  the texture's first use. An image the GPU wrote goes back to storage at the end of the batch when the CPU may read it.
+- Descriptor pools hold this driver's own 32 bytes in each slot of the guest's memory.
+
+## Contracts
+
+- The renderer, its images and its stream belong to the render thread. Creating pools, textures, samplers and programs
+  is safe from any guest thread.
+- Commands run in submission order on one queue, so `nvnQueueWaitSync` has nothing to do.
+- Images stay in the general layout. A full barrier goes before every dispatch and transfer; the program's own barriers
+  are put off to the next draw.
+- A lower-left window origin is drawn as is and turned over when shown.
+
+## Not there yet
+
+Each logs one line when a program uses it: alpha test, `DrawTexture`, clears of some channels only, clears of part of a
+texture, arrays of textures in shaders, transform feedback, conditional rendering, `WaitEvent`, viewport swizzles, ASTC
+where the graphics card has none, occlusion counts, tessellation of anything but triangles, uploads to a depth and
+stencil texture, copies between formats of one storage, virtual textures larger than what is mapped.

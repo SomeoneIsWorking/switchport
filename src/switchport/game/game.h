@@ -3,6 +3,7 @@
 #include "switchport/kernel/process.h"
 #include "switchport/loader/game_packages.h"
 #include "switchport/loader/program_image.h"
+#include "switchport/nvn/driver.h"
 #include "switchport/services/system.h"
 
 #include <filesystem>
@@ -18,6 +19,8 @@ struct GameOptions {
     std::filesystem::path save_folder;
     std::string language = "en-US";
     std::string user_name = "Player";
+    /// A hidden run shows no window and makes no sound.
+    bool hidden = false;
     std::uint32_t display_width = 1920;
     std::uint32_t display_height = 1080;
 };
@@ -27,9 +30,15 @@ class Game {
 public:
     /// Throws `std::runtime_error` with the reason when the packages cannot be used.
     Game(const GameOptions& options, input::ControllerSource& controllers);
+    ~Game();
+    Game(const Game&) = delete;
+    Game& operator=(const Game&) = delete;
 
     [[nodiscard]] kernel::Process& process() {
         return *process_;
+    }
+    [[nodiscard]] nvn::Driver& graphics() {
+        return *graphics_;
     }
     [[nodiscard]] services::System& system() {
         return *system_;
@@ -51,6 +60,7 @@ private:
     std::unique_ptr<services::System> system_;
     std::unique_ptr<kernel::Process> process_;
     std::unordered_map<std::string, std::uint64_t> exports_;
+    std::unique_ptr<nvn::Driver> graphics_;
     std::uint64_t entry_ = 0;
 };
 

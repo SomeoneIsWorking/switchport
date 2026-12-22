@@ -12,6 +12,8 @@ namespace {
 
 inline constexpr Result kNoMessage{128, 3};
 inline constexpr Result kNoData{128, 2};
+/// The program draws to a layer of its own.
+inline constexpr Result kNotShared{114, 3};
 inline constexpr std::uint8_t kInFocus = 1;
 inline constexpr std::uint8_t kDocked = 1;
 inline constexpr std::uint32_t kBoostMode = 1;
@@ -228,6 +230,15 @@ public:
         accept(16, "SetOutOfFocusSuspendingEnabled");
         accept(19, "SetAlbumImageOrientation");
         answer(40, "CreateManagedDisplayLayer", std::uint64_t{1});
+        on(41, "IsSystemBufferSharingEnabled", [](ipc::Request&) { return kNotShared; });
+        answer(44, "CreateManagedDisplaySeparableLayer", std::uint64_t{1}, std::uint64_t{0});
+        accept(51, "ApproveToDisplay");
+        accept(60, "OverrideAutoSleepTimeAndDimmingTime");
+        accept(61, "SetMediaPlaybackState");
+        accept(64, "SetInputDetectionSourceSet");
+        answer(67, "IsIlluminanceAvailable", std::uint8_t{0});
+        accept(110, "SetApplicationAlbumUserData");
+        accept(120, "SaveCurrentScreenshot");
         accept(50, "SetHandlesRequestToDisplay");
         accept(62, "SetIdleTimeDetectionExtension");
         answer(63, "GetIdleTimeDetectionExtension", std::uint32_t{0});

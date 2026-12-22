@@ -72,6 +72,8 @@ struct TextureBuilderRecord {
 };
 struct TextureRecord {
     TextureInfo* texture = nullptr;
+    NVNmemoryPool* pool = nullptr;
+    std::int64_t offset = 0;
 };
 struct TextureViewRecord {
     enum Set : std::uint8_t { kLevels = 1, kLayers = 2, kFormat = 4, kTarget = 8, kSwizzle = 16, kStencilMode = 32 };
@@ -155,6 +157,8 @@ struct WindowRecord {
     WindowBuilderRecord setup;
     NVNrectangle crop{};
     std::uint32_t next_texture = 0;
+    /// The device's origin when the window was made: later changes leave the window alone.
+    bool upper_left = false;
 };
 
 struct QueueBuilderRecord {
@@ -162,10 +166,9 @@ struct QueueBuilderRecord {
     void* memory = nullptr;
     std::uint64_t memory_size = 0;
     std::uint32_t flags = 0;
-    std::uint32_t command_memory = 0;
-    std::uint32_t compute_memory = 0;
-    std::uint32_t control_memory = 0;
-    std::uint32_t flush_threshold = 0;
+    enum Size : std::uint8_t { kCommand, kCompute, kControl, kFlushThreshold, kSizeCount };
+    std::array<std::uint32_t, kSizeCount> sizes{};
+    std::array<bool, kSizeCount> given{};
 };
 struct QueueRecord {
     NVNdevice* device = nullptr;

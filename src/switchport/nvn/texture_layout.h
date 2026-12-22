@@ -67,6 +67,9 @@ public:
         return levels_[level].offset;
     }
 
+    /// How a sparse texture's levels are cut into 64 KB tiles.
+    [[nodiscard]] NVNtextureSparseTileLayout sparse_tiles() const;
+
     struct Rows {
         std::uint8_t* data = nullptr;
         std::size_t row_bytes = 0;
@@ -94,6 +97,14 @@ private:
     TextureShape shape_;
     FormatInfo format_;
     std::array<Level, kMaxLevels> levels_{};
+    struct Tile {
+        std::uint32_t gobs_wide = 0;
+        std::uint32_t height_log2 = 0;
+        std::uint32_t depth_log2 = 0;
+        /// Levels laid out in whole tiles.
+        std::uint32_t levels = 0;
+    };
+    Tile tile_;
     std::uint64_t size_ = 0;
     std::uint64_t layer_size_ = 0;
     std::uint32_t alignment_ = 512;

@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace switchport::services {
 
@@ -30,6 +31,10 @@ struct SystemOptions {
     std::string language = "en-US";
     std::string user_name = "Player";
     std::filesystem::path save_folder;
+    /// The services the program may use, as its metadata names them.
+    std::vector<std::string> allowed_services;
+    /// False keeps the run silent.
+    bool audible = true;
     std::uint32_t display_width = 1920;
     std::uint32_t display_height = 1080;
 };
@@ -48,6 +53,7 @@ public:
     using CreateService = std::function<std::shared_ptr<ipc::Service>()>;
     /// Adds or replaces a service the guest finds by name.
     void provide(std::string name, CreateService create);
+    [[nodiscard]] bool allows(std::string_view name) const;
     [[nodiscard]] std::shared_ptr<ipc::Service> open(const std::string& name) const;
 
     [[nodiscard]] const SystemOptions& options() const {

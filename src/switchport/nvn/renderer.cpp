@@ -1,0 +1,453 @@
+#include "switchport/nvn/renderer.h"
+
+#include <lucent/log.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+
+namespace switchport::nvn {
+
+namespace {
+
+/// Draws after which work is sent on, so the graphics card starts before the frame is complete.
+constexpr std::uint32_t kDrawsPerBatch = 1000;
+
+/// The translator's support buffer; every entry takes 16 bytes.
+struct SupportBuffer {
+    std::array<std::uint32_t, 4> alpha_test{};
+    std::array<std::array<std::uint32_t, 4>, 8> is_bgra{};
+    std::array<float, 4> viewport_inverse{};
+    std::array<float, 4> viewport_size{};
+    std::array<std::uint32_t, 4> scale_count{};
+    std::array<std::array<float, 4>, 73> render_scale{};
+    std::array<std::int32_t, 4> feedback_offset{};
+    std::array<std::int32_t, 4> feedback_vertices{};
+};
+
+constexpr std::array kGraphicsStages = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_GEOMETRY_BIT,
+                                        VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT};
+
+} // namespace
+
+Renderer::Renderer(const GpuDevice& device)
+    : device_(device), layout_(device), pools_(device), stream_(device), pass_(stream_, images_), images_(device, stream_, pools_, [this] { pass_.leave(); }),
+      shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_), transfers_(stream_, pools_, images_) {}
+
+Renderer::~Renderer() {
+    device_.wait_idle();
+}
+
+void Renderer::fill_pools() {
+    // A pool of the graphics card's own memory starts with what the program had in it.
+    for (Pool* pool : pools_.take_unfilled()) {
+        auto source = std::make_shared<ImportedMemory>(device_, pool->memory, pool->size);
+        const VkBufferCopy region{.srcOffset = 0, .dstOffset = 0, .size = pool->size};
+        vkCmdCopyBuffer(stream_.early_commands(), source->handle(), pool->device.handle(), 1, &region);
+        stream_.on_finished([source] {});
+    }
+}
+
+void Renderer::execute(const Recording& recording, const std::function<void()>& fence) {
+    fence_ = &fence;
+    state_.set_origin(origin_, depth_mode_);
+    recording.for_each([this, &recording, &fence](const CommandHeader& header, const std::uint8_t* data) {
+        if (header.op == Op::Call) {
+            execute(*recording.calls.at(payload<Call>(data).index), fence);
+        } else {
+            run(header, data);
+        }
+    });
+}
+
+void Renderer::flush(const PresentSync& present) {
+    pass_.settle();
+    pass_.leave();
+    images_.finish_batch();
+    fill_pools();
+    stream_.submit(present);
+    state_.forget();
+    bindings_.forget();
+    shaders_known_ = false;
+    barrier_waiting_ = false;
+    dispatched_ = false;
+    bound_descriptors_ = 0;
+    support_buffer_ = 0;
+    since_flush_ = 0;
+    pools_.release(stream_.finished());
+}
+
+void Renderer::next_frame() {
+    images_.next_frame();
+}
+
+void Renderer::open_commands() {
+    pass_.settle();
+    pass_.leave();
+    full_barrier(stream_.commands());
+    stream_.note_work();
+    barrier_waiting_ = false;
+    dispatched_ = false;
+}
+
+template <typename Command> void Renderer::transfer(const std::uint8_t* data) {
+    if (Command::kOp == Op::UpdateBuffer && pass_.open()) {
+        ++counts_.passes_cut_by_updates;
+    }
+    open_commands();
+    transfers_.run(payload<Command>(data));
+    barrier_waiting_ = true;
+}
+
+void Renderer::run(const CommandHeader& header, const std::uint8_t* data) {
+    if (state_.take(header, data)) {
+        return;
+    }
+    switch (header.op) {
+    case Op::SetRenderTargets:
+        pass_.set_targets(payload<SetRenderTargets>(data));
+        state_.targets_changed();
+        break;
+    case Op::ClearColor:
+        pass_.clear(payload<ClearColor>(data), state_.scissor(0));
+        break;
+    case Op::ClearDepthStencil:
+        pass_.clear(payload<ClearDepthStencil>(data), state_.scissor(0));
+        break;
+    case Op::BindProgram:
+        bind(payload<BindProgram>(data));
+        break;
+    case Op::BindBuffers:
+        bindings_.take(payload<BindBuffers>(data));
+        break;
+    case Op::BindHandles:
+        bindings_.take(payload<BindHandles>(data));
+        break;
+    case Op::SetDescriptorPool:
+        bindings_.take(payload<SetDescriptorPool>(data));
+        break;
+    case Op::Draw:
+        draw(payload<Draw>(data));
+        break;
+    case Op::DrawIndirect:
+        draw(payload<DrawIndirect>(data));
+        break;
+    case Op::DrawTexture:
+        draw_texture(payload<DrawTexture>(data));
+        break;
+    case Op::Dispatch:
+        dispatch(payload<Dispatch>(data));
+        break;
+    case Op::Barrier:
+        barrier_waiting_ = true;
+        break;
+    case Op::CopyBuffer:
+        transfer<CopyBuffer>(data);
+        break;
+    case Op::CopyBufferTexture:
+        transfer<CopyBufferTexture>(data);
+        break;
+    case Op::CopyTexture:
+        transfer<CopyTexture>(data);
+        break;
+    case Op::ClearBuffer:
+        transfer<ClearBuffer>(data);
+        break;
+    case Op::ClearTexture:
+        transfer<ClearTexture>(data);
+        break;
+    case Op::UpdateBuffer:
+        transfer<UpdateBuffer>(data);
+        break;
+    case Op::ReportValue:
+        transfer<ReportValue>(data);
+        break;
+    case Op::ReportCounter:
+        report(payload<ReportCounter>(data));
+        break;
+    case Op::FenceSync:
+        (*fence_)();
+        break;
+    default:
+        break;
+    }
+}
+
+void Renderer::bind(const BindProgram& command) {
+    for (std::size_t stage = 0; stage < kStages; ++stage) {
+        if ((command.stages >> stage & 1) != 0) {
+            program_.at(stage) = command.program == nullptr ? nullptr : command.program->stages.at(stage);
+        }
+    }
+}
+
+void Renderer::update_support(bool compute) {
+    const Viewport& viewport = state_.viewport();
+    const std::array<float, 4> size = {viewport.width, viewport.height, compute ? 1.0F : 0.0F, 0};
+    if (support_buffer_ == 0 || size != support_viewport_) {
+        const Transient memory = stream_.transient().take(sizeof(SupportBuffer), 256);
+        SupportBuffer values;
+        values.viewport_inverse = {viewport.width != 0 ? 2 / viewport.width : 0, viewport.height != 0 ? 2 / viewport.height : 0, 1, 1};
+        values.viewport_size = {viewport.width, viewport.height, 1, 1};
+        for (auto& scale : values.render_scale) {
+            scale[0] = 1;
+        }
+        std::memcpy(memory.data, &values, sizeof(values));
+        support_buffer_ = memory.address;
+        support_viewport_ = size;
+        support_set_ = bindings_.write_support_set(support_buffer_, sizeof(SupportBuffer));
+        bound_descriptors_ = 0;
+    } else if (bindings_.descriptor_buffer() != bound_descriptors_) {
+        support_set_ = bindings_.write_support_set(support_buffer_, sizeof(SupportBuffer));
+    }
+}
+
+void Renderer::bind_sets(VkPipelineBindPoint point, std::span<const std::uint32_t> sets, std::span<const VkDeviceSize> offsets) {
+    constexpr std::uint32_t kFirstBuffer = 0;
+    for (std::size_t i = 0; i < sets.size(); ++i) {
+        vkCmdSetDescriptorBufferOffsetsEXT(stream_.commands(), point, layout_.pipeline(), sets[i], 1, &kFirstBuffer, &offsets[i]);
+    }
+}
+
+void Renderer::bind_shaders(const std::array<Bindings::Set, kStages>& sets) {
+    std::array<VkShaderEXT, kGraphicsStages.size()> shaders{};
+    bool changed = !shaders_known_;
+    for (std::size_t stage = 0; stage < kGraphicsStages.size(); ++stage) {
+        shaders.at(stage) = sets.at(stage).variant == nullptr ? VK_NULL_HANDLE : sets.at(stage).variant->handle;
+        changed = changed || shaders.at(stage) != bound_shaders_.at(stage);
+        bound_shaders_.at(stage) = shaders.at(stage);
+    }
+    if (changed) {
+        vkCmdBindShadersEXT(stream_.commands(), static_cast<std::uint32_t>(kGraphicsStages.size()), kGraphicsStages.data(), shaders.data());
+        shaders_known_ = true;
+    }
+}
+
+bool Renderer::prepare_draw(std::uint32_t primitive) {
+    if (!state_.renders() || program_[NVN_SHADER_STAGE_VERTEX] == nullptr) {
+        return false;
+    }
+    if (barrier_waiting_ || dispatched_) {
+        open_commands();
+    }
+    const TargetShape& targets = pass_.shape();
+    ShaderState state = state_.shader_state(targets, primitive);
+    std::array<Bindings::Set, kStages> sets{};
+    // Descriptor memory may move on while sets are written; then the first ones are written once more.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const VkDeviceAddress before = bindings_.descriptor_buffer();
+        for (std::size_t stage = 0; stage < kGraphicsStages.size(); ++stage) {
+            ShaderCode* code = program_.at(stage);
+            if (code != nullptr) {
+                sets.at(stage) = bindings_.prepare(static_cast<NVNshaderStage>(stage), *code, state);
+                if (sets.at(stage).variant == nullptr) {
+                    ++counts_.skipped_draws;
+                    return false;
+                }
+            }
+        }
+        update_support(false);
+        if (before == bindings_.descriptor_buffer()) {
+            break;
+        }
+    }
+    pass_.enter();
+    const VkCommandBuffer commands = stream_.commands();
+    std::array<std::uint32_t, DescriptorLayout::kSets> numbers{};
+    std::array<VkDeviceSize, DescriptorLayout::kSets> offsets{};
+    std::size_t count = 0;
+    const bool rebind = bound_descriptors_ != bindings_.descriptor_buffer();
+    if (rebind) {
+        bound_descriptors_ = bindings_.descriptor_buffer();
+        const VkDescriptorBufferBindingInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_BUFFER_BINDING_INFO_EXT,
+                                                    .pNext = nullptr,
+                                                    .address = bound_descriptors_,
+                                                    .usage = VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT | VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT};
+        vkCmdBindDescriptorBuffersEXT(commands, 1, &info);
+        numbers.at(count) = 0;
+        offsets.at(count++) = support_set_;
+    }
+    for (std::size_t stage = 0; stage < kGraphicsStages.size(); ++stage) {
+        if (sets.at(stage).variant != nullptr && (rebind || sets.at(stage).changed || !shaders_known_)) {
+            numbers.at(count) = static_cast<std::uint32_t>(stage + 1);
+            offsets.at(count++) = sets.at(stage).offset;
+        }
+    }
+    bind_sets(VK_PIPELINE_BIND_POINT_GRAPHICS, std::span(numbers).first(count), std::span(offsets).first(count));
+    bind_shaders(sets);
+    state_.apply(commands, targets, primitive);
+    bind_vertex_buffers();
+    ++counts_.draws;
+    ++since_flush_;
+    return true;
+}
+
+void Renderer::bind_vertex_buffers() {
+    if (!bindings_.take_vertex_buffers_changed()) {
+        return;
+    }
+    std::array<VkBuffer, kVertexStreams> buffers{};
+    std::array<VkDeviceSize, kVertexStreams> offsets{};
+    std::array<VkDeviceSize, kVertexStreams> sizes{};
+    for (std::size_t i = 0; i < kVertexStreams; ++i) {
+        const NVNbufferRange& range = bindings_.vertex_buffers().at(i);
+        const auto place = range.address == 0 ? std::nullopt : pools_.find(range.address);
+        if (place && range.size > 0) {
+            buffers.at(i) = place->pool->buffer();
+            offsets.at(i) = place->offset;
+            sizes.at(i) = std::min(range.size, place->left());
+        } else {
+            sizes.at(i) = VK_WHOLE_SIZE;
+        }
+    }
+    vkCmdBindVertexBuffers2(stream_.commands(), 0, kVertexStreams, buffers.data(), offsets.data(), sizes.data(), nullptr);
+}
+
+bool Renderer::bind_indices(std::uint64_t address, std::uint32_t type) {
+    const auto place = pools_.find(address);
+    if (!place) {
+        lucent::error("nvn", "an index buffer at {:#x} is outside of all memory pools", address);
+        return false;
+    }
+    const VkIndexType types[] = {VK_INDEX_TYPE_UINT8_EXT, VK_INDEX_TYPE_UINT16, VK_INDEX_TYPE_UINT32};
+    vkCmdBindIndexBuffer(stream_.commands(), place->pool->buffer(), place->offset, types[std::min(type, 2U)]);
+    return true;
+}
+
+bool Renderer::draw_quads(const Draw& command) {
+    const std::uint32_t quads = command.count / 4;
+    const bool indexed = command.index_type != Draw::kNoIndices;
+    const std::size_t index_bytes = indexed ? std::size_t{1} << command.index_type : 0;
+    const std::uint8_t* source = indexed ? pools_.host(command.indices, command.count * index_bytes) : nullptr;
+    if (quads == 0 || (indexed && source == nullptr)) {
+        return false;
+    }
+    const Transient memory = stream_.transient().take(quads * 6 * sizeof(std::uint32_t), 4);
+    auto* target = reinterpret_cast<std::uint32_t*>(memory.data);
+    const auto index = [&](std::uint32_t i) {
+        std::uint32_t value = i;
+        if (indexed) {
+            value = 0;
+            std::memcpy(&value, source + i * index_bytes, index_bytes);
+        }
+        return value;
+    };
+    for (std::uint32_t quad = 0; quad < quads; ++quad) {
+        for (const std::uint32_t corner : {0U, 1U, 3U, 1U, 2U, 3U}) {
+            *target++ = index(4 * quad + corner);
+        }
+    }
+    vkCmdBindIndexBuffer(stream_.commands(), memory.buffer, memory.offset, VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(stream_.commands(), quads * 6, command.instances, 0, indexed ? command.base_vertex : static_cast<std::int32_t>(command.first),
+                     command.base_instance);
+    return true;
+}
+
+void Renderer::draw(const Draw& command) {
+    if (command.count == 0 || command.instances == 0 || !prepare_draw(command.primitive)) {
+        return;
+    }
+    if (command.primitive == NVN_DRAW_PRIMITIVE_QUADS) {
+        draw_quads(command);
+    } else if (command.index_type == Draw::kNoIndices) {
+        vkCmdDraw(stream_.commands(), command.count, command.instances, command.first, command.base_instance);
+    } else if (bind_indices(command.indices, command.index_type)) {
+        vkCmdDrawIndexed(stream_.commands(), command.count, command.instances, 0, command.base_vertex, command.base_instance);
+    }
+    if (since_flush_ >= kDrawsPerBatch) {
+        flush();
+    }
+}
+
+void Renderer::draw(const DrawIndirect& command) {
+    const auto arguments = pools_.find(command.arguments);
+    const auto count = command.draw_count == 0 ? std::nullopt : pools_.find(command.draw_count);
+    if (!arguments || (command.draw_count != 0 && !count) || !prepare_draw(command.primitive)) {
+        return;
+    }
+    const VkCommandBuffer commands = stream_.commands();
+    const VkBuffer buffer = arguments->pool->buffer();
+    if (command.index_type == Draw::kNoIndices) {
+        if (count) {
+            vkCmdDrawIndirectCount(commands, buffer, arguments->offset, count->pool->buffer(), count->offset, command.max_draws, command.stride);
+        } else {
+            vkCmdDrawIndirect(commands, buffer, arguments->offset, 1, 0);
+        }
+    } else if (bind_indices(command.indices, command.index_type)) {
+        if (count) {
+            vkCmdDrawIndexedIndirectCount(commands, buffer, arguments->offset, count->pool->buffer(), count->offset, command.max_draws, command.stride);
+        } else {
+            vkCmdDrawIndexedIndirect(commands, buffer, arguments->offset, 1, 0);
+        }
+    }
+}
+
+void Renderer::draw_texture(const DrawTexture& command) {
+    lucent::error("nvn", "DrawTexture with handle {:#x} is not implemented", command.handle);
+}
+
+void Renderer::dispatch(const Dispatch& command) {
+    ShaderCode* code = program_[NVN_SHADER_STAGE_COMPUTE];
+    const auto arguments = command.arguments == 0 ? std::nullopt : pools_.find(command.arguments);
+    if (code == nullptr || (command.arguments != 0 && !arguments)) {
+        return;
+    }
+    // Results of one dispatch are in place for the next: the console's games rely on it without asking.
+    open_commands();
+    const Bindings::Set set = [&] {
+        Bindings::Set result;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const VkDeviceAddress before = bindings_.descriptor_buffer();
+            result = bindings_.prepare(NVN_SHADER_STAGE_COMPUTE, *code, {}, command.groups);
+            if (result.variant == nullptr) {
+                return result;
+            }
+            update_support(true);
+            if (before == bindings_.descriptor_buffer()) {
+                break;
+            }
+        }
+        return result;
+    }();
+    if (set.variant == nullptr) {
+        ++counts_.skipped_draws;
+        return;
+    }
+    const VkCommandBuffer commands = stream_.commands();
+    if (bound_descriptors_ != bindings_.descriptor_buffer()) {
+        const VkDescriptorBufferBindingInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_BUFFER_BINDING_INFO_EXT,
+                                                    .pNext = nullptr,
+                                                    .address = bindings_.descriptor_buffer(),
+                                                    .usage = VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT | VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT};
+        vkCmdBindDescriptorBuffersEXT(commands, 1, &info);
+        // The next draw binds its sets again.
+        bound_descriptors_ = 0;
+    }
+    constexpr std::array<std::uint32_t, 2> kNumbers = {0, 1};
+    const std::array<VkDeviceSize, 2> offsets = {support_set_, set.offset};
+    bind_sets(VK_PIPELINE_BIND_POINT_COMPUTE, kNumbers, offsets);
+    constexpr VkShaderStageFlagBits kCompute = VK_SHADER_STAGE_COMPUTE_BIT;
+    vkCmdBindShadersEXT(commands, 1, &kCompute, &set.variant->handle);
+    if (arguments) {
+        vkCmdDispatchIndirect(commands, arguments->pool->buffer(), arguments->offset);
+    } else {
+        vkCmdDispatch(commands, command.groups[0], command.groups[1], command.groups[2]);
+    }
+    dispatched_ = true;
+    ++counts_.dispatches;
+}
+
+void Renderer::report(const ReportCounter& command) {
+    std::uint8_t* target = pools_.host(command.address, sizeof(NVNcounterData));
+    if (target == nullptr) {
+        return;
+    }
+    stream_.note_work();
+    stream_.on_finished([target] {
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        const NVNcounterData data{.counter = 0, .timestamp = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count())};
+        std::memcpy(target, &data, sizeof(data));
+    });
+}
+
+} // namespace switchport::nvn

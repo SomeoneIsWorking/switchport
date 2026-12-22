@@ -1,0 +1,109 @@
+#pragma once
+
+#include "switchport/nvn/commands.h"
+#include "switchport/nvn/descriptor_layout.h"
+#include "switchport/nvn/images.h"
+#include "switchport/nvn/samplers.h"
+#include "switchport/nvn/shaders.h"
+
+#include <array>
+#include <unordered_map>
+#include <vector>
+
+namespace switchport::nvn {
+
+/// The buffers, textures and images bound to each stage, and the descriptor sets made from them.
+class Bindings {
+public:
+    Bindings(const GpuDevice& device, const DescriptorLayout& layout, GpuStream& stream, PoolStore& pools, ImageStore& images, ShaderStore& shaders);
+
+    void take(const BindBuffers& command);
+    void take(const BindHandles& command);
+    void take(const SetDescriptorPool& command);
+    /// A new command buffer or frame: textures are looked at again.
+    void forget();
+
+    struct Stage {
+        std::array<NVNbufferRange, 14> uniform{};
+        std::array<NVNbufferRange, 16> storage{};
+        std::array<std::uint64_t, 32> textures{};
+        std::array<std::uint64_t, kImageSlots> images{};
+        std::array<std::uint64_t, 128> separate_textures{};
+        std::array<std::uint64_t, 32> separate_samplers{};
+        bool dirty = true;
+        const ShaderVariant* variant = nullptr;
+        std::uint64_t set_offset = 0;
+    };
+
+    struct Set {
+        const ShaderVariant* variant = nullptr;
+        /// Where the stage's set is in the bound descriptor buffer.
+        std::uint64_t offset = 0;
+        bool changed = false;
+    };
+    /// Picks the stage's translation and brings its descriptor set up to date. Images it reads are ready afterwards.
+    Set prepare(NVNshaderStage stage, ShaderCode& code, const ShaderState& state, const std::array<std::uint32_t, 3>& groups = {});
+    /// The descriptor memory all sets returned since are in; it changes when the current piece is full.
+    [[nodiscard]] VkDeviceAddress descriptor_buffer() const {
+        return descriptor_buffer_;
+    }
+    /// Descriptors written with the set of a uniform buffer alone, for the translator's support buffer.
+    std::uint64_t write_support_set(VkDeviceAddress address, std::uint64_t size);
+
+    [[nodiscard]] const std::array<NVNbufferRange, kVertexStreams>& vertex_buffers() const {
+        return vertex_buffers_;
+    }
+    [[nodiscard]] bool take_vertex_buffers_changed() {
+        return std::exchange(vertex_buffers_changed_, false);
+    }
+    /// The texture and view a handle names, or null.
+    [[nodiscard]] const TextureDescriptor* texture(std::uint64_t handle) const;
+    [[nodiscard]] const SamplerInfo* sampler(std::uint64_t handle) const;
+
+private:
+    class Slots;
+    static constexpr std::size_t kLargestDescriptor = 128;
+    struct CachedDescriptor {
+        TextureDescriptor texture{};
+        const SamplerInfo* sampler = nullptr;
+        std::uint64_t image = 0;
+        std::array<std::uint8_t, kLargestDescriptor> bytes{};
+    };
+    struct HandleHash {
+        std::size_t operator()(std::uint64_t handle) const {
+            return handle * 0x9E3779B97F4A7C15 >> 20;
+        }
+    };
+
+    void describe(Stage& stage, const ShaderVariant& variant, ShaderCode& code, std::uint8_t* set, const std::array<std::uint32_t, 3>& groups);
+    void describe_uniform(const Stage& stage, const ShaderResource& resource, ShaderCode& code, std::uint8_t* set, const std::array<std::uint32_t, 3>& groups);
+    void describe_storage(const Stage& stage, const ShaderResource& resource, NVNshaderStage which, std::uint8_t* set);
+    void describe_texture(const Stage& stage, const ShaderResource& resource, std::uint8_t* set);
+    void describe_image(const Stage& stage, const ShaderResource& resource, std::uint8_t* set);
+    void write(std::uint8_t* set, std::uint32_t binding, const VkDescriptorGetInfoEXT& info) const;
+    void write_buffer(std::uint8_t* set, std::uint32_t binding, VkDeviceAddress address, std::uint64_t size, VkFormat format = VK_FORMAT_UNDEFINED) const;
+    [[nodiscard]] std::uint32_t handle_word(const Stage& stage, std::uint32_t buffer, std::uint32_t offset) const;
+    [[nodiscard]] std::uint64_t handle_of(const Stage& stage, const ShaderResource& resource) const;
+    [[nodiscard]] Transient driver_constants(const Stage& stage, NVNshaderStage which, const std::array<std::uint32_t, 3>& groups);
+    [[nodiscard]] Transient handle_table(const Stage& stage);
+    /// The part of a range that is inside its memory pool.
+    [[nodiscard]] std::uint64_t clamp(VkDeviceAddress address, std::uint64_t size) const;
+    [[nodiscard]] Transient take_descriptors(std::uint32_t bytes);
+
+    const GpuDevice& device_;
+    const DescriptorLayout& layout_;
+    GpuStream& stream_;
+    PoolStore& pools_;
+    ImageStore& images_;
+    ShaderStore& shaders_;
+    std::array<Stage, kStages> stages_{};
+    std::array<NVNbufferRange, kVertexStreams> vertex_buffers_{};
+    bool vertex_buffers_changed_ = true;
+    const TextureDescriptor* texture_pool_ = nullptr;
+    const SamplerDescriptor* sampler_pool_ = nullptr;
+    VkDeviceAddress descriptor_buffer_ = 0;
+    std::uint64_t seen_generation_ = 0;
+    std::unordered_map<std::uint64_t, CachedDescriptor, HandleHash> cache_;
+};
+
+} // namespace switchport::nvn

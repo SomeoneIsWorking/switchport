@@ -159,6 +159,18 @@ ProgramMetadata parse_metadata(std::span<const std::uint8_t> file) {
     metadata.main_stack_size = read<std::uint32_t>(file, 0x1C);
     const auto access_control = read<std::uint32_t>(file, 0x70);
     metadata.program_id = read<std::uint64_t>(file, access_control + 0x10);
+    std::size_t entry = access_control + read<std::uint32_t>(file, access_control + 0x28);
+    const std::size_t end = std::min<std::size_t>(entry + read<std::uint32_t>(file, access_control + 0x2C), file.size());
+    while (entry < end) {
+        constexpr std::uint8_t kLengthBits = 7;
+        constexpr std::uint8_t kProvidesService = 0x80;
+        const std::uint8_t control = file[entry++];
+        const std::size_t length = std::min<std::size_t>((control & kLengthBits) + 1U, end - entry);
+        if ((control & kProvidesService) == 0) {
+            metadata.services.emplace_back(reinterpret_cast<const char*>(file.data() + entry), length);
+        }
+        entry += length;
+    }
     return metadata;
 }
 

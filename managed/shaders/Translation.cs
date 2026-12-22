@@ -113,27 +113,60 @@ internal static class Handles
     }
 }
 
+internal enum BindingRange
+{
+    ConstantBuffers,
+    StorageBuffers,
+    Images,
+    ImageBuffers,
+    TextureBuffers,
+    Textures,
+}
+
+/// <summary>
+/// Every stage has the same descriptor set layout, so shaders of any origin draw together. The renderer's
+/// nvn/descriptor_layout.h holds the same numbers. Binding 0 stays free: the translator names its support buffer 0.
+/// </summary>
+internal static class BindingRanges
+{
+    public static (int First, int Count) Of(BindingRange range) => range switch
+    {
+        BindingRange.ConstantBuffers => (1, 18),
+        BindingRange.StorageBuffers => (19, 16),
+        BindingRange.Images => (35, 16),
+        BindingRange.ImageBuffers => (51, 8),
+        BindingRange.TextureBuffers => (59, 16),
+        BindingRange.Textures => (75, 64),
+        _ => throw new ArgumentOutOfRangeException(nameof(range)),
+    };
+}
+
 /// <summary>Answers the translator's questions from a request, and hands out binding numbers.</summary>
 internal sealed unsafe class RequestAccessor(TranslationRequest* request) : IGpuAccessor
 {
-    /// <summary>Binding 0 of set 0 is the translator's own support buffer.</summary>
-    private int _nextBinding = 1;
+    private readonly int[] _taken = new int[Enum.GetValues<BindingRange>().Length];
 
     public List<string> Messages { get; } = [];
 
     public void Log(string message) => Messages.Add(message);
 
-    private SetBindingPair Take(int count)
+    private SetBindingPair Take(BindingRange range)
     {
-        int binding = _nextBinding;
-        _nextBinding += count;
-        return new SetBindingPair(request->DescriptorSet, binding);
+        (int first, int count) = BindingRanges.Of(range);
+        int index = _taken[(int)range]++;
+
+        if (index >= count)
+        {
+            throw new NotSupportedException($"the shader uses more than {count} resources of kind {range}");
+        }
+
+        return new SetBindingPair(request->DescriptorSet, first + index);
     }
 
-    public SetBindingPair CreateConstantBufferBinding(int index) => Take(1);
-    public SetBindingPair CreateStorageBufferBinding(int index) => Take(1);
-    public SetBindingPair CreateImageBinding(int count, bool isBuffer) => Take(1);
-    public SetBindingPair CreateTextureBinding(int count, bool isBuffer) => Take(1);
+    public SetBindingPair CreateConstantBufferBinding(int index) => Take(BindingRange.ConstantBuffers);
+    public SetBindingPair CreateStorageBufferBinding(int index) => Take(BindingRange.StorageBuffers);
+    public SetBindingPair CreateImageBinding(int count, bool isBuffer) => Take(isBuffer ? BindingRange.ImageBuffers : BindingRange.Images);
+    public SetBindingPair CreateTextureBinding(int count, bool isBuffer) => Take(isBuffer ? BindingRange.TextureBuffers : BindingRange.Textures);
 
     public ReadOnlySpan<ulong> GetCode(ulong address, int minimumSize) => address >= (ulong)request->CodeBytes
         ? default
@@ -186,7 +219,7 @@ internal sealed unsafe class RequestAccessor(TranslationRequest* request) : IGpu
             alphaTestCompare: AlphaTestOp.Always,
             alphaTestReference: 0,
             attributeTypes: attributes,
-            hasConstantBufferDrawParameters: false,
+            hasConstantBufferDrawParameters: true,
             fragmentOutputTypes: outputs,
             dualSourceBlendEnable: Has(StateFlags.DualSourceBlend),
             yNegateEnabled: false,

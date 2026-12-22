@@ -23,6 +23,10 @@ set(DYNARMIC_USE_BUNDLED_EXTERNALS ON CACHE BOOL "" FORCE)
 set(DYNARMIC_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/dynarmic EXCLUDE_FROM_ALL)
 
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+add_subdirectory(external/opus EXCLUDE_FROM_ALL)
+
 find_package(Vulkan REQUIRED)
 find_package(SDL3 REQUIRED CONFIG)
 find_package(Threads REQUIRED)
@@ -39,9 +43,11 @@ endforeach()
 file(GLOB_RECURSE SWITCHPORT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/switchport/*.cpp")
 add_library(switchport STATIC ${SWITCHPORT_SOURCES})
 add_library(switchport::switchport ALIAS switchport)
-target_include_directories(switchport PUBLIC src PRIVATE external/dynarmic/src external/nvn)
+target_include_directories(switchport PUBLIC src PRIVATE external/dynarmic/src external/nvn external/volk)
+target_include_directories(switchport SYSTEM PRIVATE external/vma/include)
+target_compile_definitions(switchport PRIVATE VK_NO_PROTOTYPES)
 target_compile_options(switchport PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(switchport
   PUBLIC lucent::lucent Vulkan::Headers
-  PRIVATE dynarmic SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS}
+  PRIVATE dynarmic opus SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS}
           switchport_packages switchport_shaders)

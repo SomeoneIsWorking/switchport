@@ -44,7 +44,9 @@ Process::Process(ProcessOptions options, ConnectPort connect_port)
     }
     next_stub_ = code.end() - kStubBytes;
     memory_.commit(next_stub_, kStubBytes, memory::Kind::Shared, memory::kRead | memory::kWrite);
-    next_tls_ = memory_.thread_local_storage().base;
+    exception_context_ = memory_.thread_local_storage().base;
+    memory_.commit(exception_context_, memory::kPageSize, memory::Kind::ThreadLocal, memory::kRead | memory::kWrite);
+    next_tls_ = exception_context_ + memory::kPageSize;
 }
 
 Process::~Process() {
@@ -244,7 +246,11 @@ std::string Process::describe() const {
         text += std::format("#{} {} prio {} core {} {} {} ran {} ms\n", thread.id, locate(thread.entry), thread.priority, thread.core,
                             kStates[static_cast<std::size_t>(thread.state)], kReasons[static_cast<std::size_t>(thread.wait)],
                             thread.run_ticks * 1000 / cpu::kTicksPerSecond);
-        if (!running) {
+        // A running thread's registers move while they are read; good enough to see where it is busy.
+        if (running) {
+            const cpu::Core& core = *cores_[static_cast<std::size_t>(thread.core)];
+            text += call_chain(core.pc(), core.x(30), core.x(29));
+        } else {
             text += call_chain(thread.context.pc, thread.context.x[30], thread.context.x[29]);
         }
     });

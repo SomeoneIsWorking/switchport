@@ -123,7 +123,9 @@ private:
 class DisplayRoot final : public ipc::Service {
 public:
     DisplayRoot(std::uint32_t width, std::uint32_t height) : Service("vi:u") {
-        open(0, "GetDisplayService", [displays = std::make_shared<Displays>(width, height)] { return displays; });
+        const auto displays = [displays = std::make_shared<Displays>(width, height)] { return displays; };
+        open(0, "GetDisplayService", displays);
+        open(1, "GetDisplayServiceWithProxyNameExchange", displays);
     }
 };
 

@@ -1,0 +1,104 @@
+#pragma once
+
+#include "switchport/nvn/bindings.h"
+#include "switchport/nvn/draw_state.h"
+#include "switchport/nvn/render_pass.h"
+#include "switchport/nvn/transfers.h"
+
+#include <atomic>
+#include <functional>
+
+namespace switchport::nvn {
+
+/// Carries out recordings on the graphics card. One thread uses it.
+class Renderer {
+public:
+    explicit Renderer(const GpuDevice& device);
+    ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+
+    [[nodiscard]] PoolStore& pools() {
+        return pools_;
+    }
+    [[nodiscard]] ImageStore& images() {
+        return images_;
+    }
+    [[nodiscard]] ShaderStore& shaders() {
+        return shaders_;
+    }
+    [[nodiscard]] GpuStream& stream() {
+        return stream_;
+    }
+
+    void set_origin(NVNwindowOriginMode origin) {
+        origin_ = origin;
+    }
+    void set_depth_mode(NVNdepthMode mode) {
+        depth_mode_ = mode;
+    }
+
+    /// Runs commands in order; `fence` is called where the recording has one.
+    void execute(const Recording& recording, const std::function<void()>& fence);
+    /// Sends what is recorded to the graphics card.
+    void flush(const PresentSync& present = {});
+    void next_frame();
+    /// Closes rendering so commands of any kind may follow, after everything before.
+    void open_commands();
+
+    struct Counts {
+        std::uint64_t draws = 0;
+        std::uint64_t dispatches = 0;
+        std::uint64_t passes_cut_by_updates = 0;
+        std::uint64_t skipped_draws = 0;
+    };
+    [[nodiscard]] const Counts& counts() const {
+        return counts_;
+    }
+
+private:
+    void run(const CommandHeader& header, const std::uint8_t* data);
+    template <typename Command> void transfer(const std::uint8_t* data);
+    void bind(const BindProgram& command);
+    void draw(const Draw& command);
+    void draw(const DrawIndirect& command);
+    void draw_texture(const DrawTexture& command);
+    void dispatch(const Dispatch& command);
+    void report(const ReportCounter& command);
+    /// False when nothing can be drawn.
+    bool prepare_draw(std::uint32_t primitive);
+    void bind_shaders(const std::array<Bindings::Set, kStages>& sets);
+    void bind_sets(VkPipelineBindPoint point, std::span<const std::uint32_t> sets, std::span<const VkDeviceSize> offsets);
+    void bind_vertex_buffers();
+    bool bind_indices(std::uint64_t address, std::uint32_t type);
+    bool draw_quads(const Draw& command);
+    void update_support(bool compute);
+    void fill_pools();
+
+    const GpuDevice& device_;
+    DescriptorLayout layout_;
+    PoolStore pools_;
+    GpuStream stream_;
+    RenderPass pass_;
+    ImageStore images_;
+    ShaderStore shaders_;
+    Bindings bindings_;
+    Transfers transfers_;
+    DrawState state_;
+    std::atomic<NVNwindowOriginMode> origin_ = NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
+    std::atomic<NVNdepthMode> depth_mode_ = NVN_DEPTH_MODE_NEAR_IS_MINUS_W;
+    std::array<ShaderCode*, kStages> program_{};
+    std::array<VkShaderEXT, kStages> bound_shaders_{};
+    bool shaders_known_ = false;
+    bool barrier_waiting_ = false;
+    bool dispatched_ = false;
+    VkDeviceAddress bound_descriptors_ = 0;
+    std::uint64_t support_set_ = 0;
+    VkDeviceAddress support_buffer_ = 0;
+    std::array<float, 4> support_viewport_{};
+    std::uint32_t since_flush_ = 0;
+    const std::function<void()>* fence_ = nullptr;
+    Counts counts_;
+};
+
+} // namespace switchport::nvn
