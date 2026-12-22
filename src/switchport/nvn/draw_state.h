@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 
 namespace switchport::nvn {
 
@@ -42,6 +43,8 @@ public:
   [[nodiscard]] const Viewport &viewport() const {
     return viewports_[0];
   }
+  /// The state that decides what a draw leaves on its first target, for a maintainer.
+  [[nodiscard]] std::string describe() const;
   [[nodiscard]] bool upper_left() const {
     return origin_ == NVN_WINDOW_ORIGIN_MODE_UPPER_LEFT;
   }
@@ -79,7 +82,7 @@ private:
   ChannelMaskRecord channels_{.mask = 0xFFFFFFFF};
   MultisampleRecord multisample_{};
   PolygonRecord polygon_{
-      .cull_face = NVN_FACE_BACK, .front_face = NVN_FRONT_FACE_CCW, .mode = NVN_POLYGON_MODE_FILL, .offset_enables = 0};
+      .cull_face = NVN_FACE_NONE, .front_face = NVN_FRONT_FACE_CCW, .mode = NVN_POLYGON_MODE_FILL, .offset_enables = 0};
   DepthStencilRecord depth_{};
   std::array<VertexAttributeRecord, kVertexAttributes> attributes_{};
   std::uint32_t attribute_count_ = 0;

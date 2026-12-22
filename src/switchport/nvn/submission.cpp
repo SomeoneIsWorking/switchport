@@ -3,6 +3,8 @@
 #include <lucent/log.h>
 
 #include <exception>
+#include <future>
+#include <memory>
 
 namespace switchport::nvn {
 
@@ -53,6 +55,16 @@ void RenderThread::post(std::function<void()> job) {
     jobs_.push_back(std::move(job));
   }
   posted_.notify_one();
+}
+
+void RenderThread::run_now(std::function<void()> job) {
+  const auto done = std::make_shared<std::promise<void>>();
+  const std::future<void> finished = done->get_future();
+  post([job = std::move(job), done] {
+    job();
+    done->set_value();
+  });
+  finished.wait();
 }
 
 void RenderThread::run() {

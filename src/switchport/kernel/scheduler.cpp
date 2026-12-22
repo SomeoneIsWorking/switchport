@@ -422,13 +422,15 @@ void Scheduler::unlock_mutex(Thread &current, std::uint64_t address) {
 void Scheduler::wait_condition(
     Thread &current, std::uint64_t mutex, std::uint64_t condition, std::uint32_t tag, std::int64_t timeout) {
   const Lock lock(mutex_);
-  release_mutex(current, mutex);
   if (timeout == 0) {
+    release_mutex(current, mutex);
     current.wake_x0 = result::kTimedOut.value;
     stop_core_(static_cast<std::size_t>(current.core));
     return;
   }
+  // Before the mutex is free: whoever takes it next reads this word to know whether to signal.
   store(condition, 1);
+  release_mutex(current, mutex);
   current.mutex_address = mutex;
   current.mutex_tag = tag;
   current.wait_address = condition;

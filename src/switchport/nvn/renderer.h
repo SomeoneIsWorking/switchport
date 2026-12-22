@@ -2,6 +2,7 @@
 
 #include "switchport/nvn/bindings.h"
 #include "switchport/nvn/draw_state.h"
+#include "switchport/nvn/frame_trace.h"
 #include "switchport/nvn/render_pass.h"
 #include "switchport/nvn/transfers.h"
 
@@ -31,6 +32,10 @@ public:
     return stream_;
   }
 
+  [[nodiscard]] FrameTrace &trace() {
+    return trace_;
+  }
+
   void set_origin(NVNwindowOriginMode origin) {
     origin_ = origin;
   }
@@ -42,6 +47,8 @@ public:
   void execute(const Recording &recording, const std::function<void()> &fence);
   /// Sends what is recorded to the graphics card.
   void flush(const PresentSync &present = {});
+  /// Sends what is recorded and waits until the graphics card is done with all of it.
+  void drain();
   void next_frame();
   /// Closes rendering so commands of any kind may follow, after everything before.
   void open_commands();
@@ -65,6 +72,9 @@ private:
   void draw_texture(const DrawTexture &command);
   void dispatch(const Dispatch &command);
   void report(const ReportCounter &command);
+  void trace_targets(const SetRenderTargets &targets);
+  /// The first words of a buffer as numbers, as they are now.
+  void trace_program(std::size_t first, std::size_t count);
   /// False when nothing can be drawn.
   bool prepare_draw(std::uint32_t primitive);
   void bind_shaders(const std::array<Bindings::Set, kStages> &sets);
@@ -76,6 +86,7 @@ private:
   void fill_pools();
 
   const GpuDevice &device_;
+  FrameTrace trace_;
   DescriptorLayout layout_;
   PoolStore pools_;
   GpuStream stream_;

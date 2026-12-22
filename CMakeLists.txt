@@ -27,6 +27,18 @@ set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 add_subdirectory(external/opus EXCLUDE_FROM_ALL)
 
+set(ASTCENC_CLI OFF CACHE BOOL "" FORCE)
+set(ASTCENC_DECOMPRESSOR ON CACHE BOOL "" FORCE)
+set(ASTCENC_WERROR OFF CACHE BOOL "" FORCE)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64|ARM64")
+  set(SWITCHPORT_ASTC_CODE neon)
+  set(ASTCENC_ISA_NEON ON CACHE BOOL "" FORCE)
+else()
+  set(SWITCHPORT_ASTC_CODE sse4.1)
+  set(ASTCENC_ISA_SSE41 ON CACHE BOOL "" FORCE)
+endif()
+add_subdirectory(external/astc-encoder EXCLUDE_FROM_ALL)
+
 find_package(Vulkan REQUIRED)
 find_package(SDL3 REQUIRED CONFIG)
 find_package(Threads REQUIRED)
@@ -49,5 +61,5 @@ target_compile_definitions(switchport PRIVATE VK_NO_PROTOTYPES)
 target_compile_options(switchport PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(switchport
   PUBLIC lucent::lucent Vulkan::Headers
-  PRIVATE dynarmic opus SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS}
+  PRIVATE dynarmic opus astcdec-${SWITCHPORT_ASTC_CODE}-static SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS}
           switchport_packages switchport_shaders)

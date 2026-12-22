@@ -76,9 +76,12 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers)
                                           return system_->connect(port);
                                         });
   load_modules();
-  graphics_ = std::make_unique<nvn::Driver>(*process_, [this](std::string_view name) {
-    return find_export(name);
-  });
+  graphics_ = std::make_unique<nvn::Driver>(
+      *process_,
+      [this](std::string_view name) {
+        return find_export(name);
+      },
+      options.shader_folder);
   for (const std::string &place : options.watches) {
     watch(place);
   }

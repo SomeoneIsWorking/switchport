@@ -9,7 +9,7 @@ namespace switchport::memory {
 
 inline constexpr std::uint64_t kPageSize = 0x1000;
 
-enum class Kind : std::uint32_t {
+enum class Kind : std::uint8_t {
   Free = 0x00,
   CodeStatic = 0x03,
   CodeMutable = 0x04,
@@ -22,7 +22,7 @@ enum class Kind : std::uint32_t {
   Inaccessible = 0x10,
 };
 
-enum Permission : std::uint32_t { kNone = 0, kRead = 1, kWrite = 2, kExecute = 4 };
+enum Permission : std::uint8_t { kNone = 0, kRead = 1, kWrite = 2, kExecute = 4 };
 
 inline constexpr std::uint32_t kAttributeLocked = 1;
 inline constexpr std::uint32_t kAttributeDeviceShared = 4;

@@ -5,7 +5,7 @@
 
 namespace switchport::input {
 
-enum Button : std::uint64_t {
+enum Button : std::uint16_t {
   kA = 1U << 0U,
   kB = 1U << 1U,
   kX = 1U << 2U,

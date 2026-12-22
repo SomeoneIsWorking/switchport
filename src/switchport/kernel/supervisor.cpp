@@ -147,11 +147,13 @@ void map_physical_memory(const Call &call) {
     call.result(result::kOutOfMemory);
     return;
   }
+  lucent::debug("memory", "map {:#x}+{:#x}", address, size);
   memory.commit(address, size, Kind::Heap, memory::kRead | memory::kWrite);
   call.result(kSuccess);
 }
 
 void unmap_physical_memory(const Call &call) {
+  lucent::debug("memory", "unmap {:#x}+{:#x}", call.arg(0), call.arg(1));
   call.process.memory().release(call.arg(0), call.arg(1));
   call.result(kSuccess);
 }

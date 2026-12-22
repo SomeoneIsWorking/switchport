@@ -28,7 +28,8 @@ constexpr std::initializer_list<std::string_view> kDriverStartNames = {
 /// Built in this order and taken down in reverse: the renderer's thread stops first.
 class Driver::Parts {
 public:
-  Parts(kernel::Process &process, const FindExport &find_export) {
+  Parts(kernel::Process &process, const FindExport &find_export, const std::filesystem::path &shader_folder) {
+    renderer.shaders().write_to(shader_folder);
     Functions functions;
     const DriverContext context{.process = process,
                                 .renderer = renderer,
@@ -89,12 +90,20 @@ private:
   std::unordered_map<std::string, std::uint64_t> addresses_;
 };
 
-Driver::Driver(kernel::Process &process, const FindExport &find_export)
-    : parts_(std::make_unique<Parts>(process, find_export)) {}
+Driver::Driver(kernel::Process &process, const FindExport &find_export, const std::filesystem::path &shader_folder)
+    : parts_(std::make_unique<Parts>(process, find_export, shader_folder)) {}
 Driver::~Driver() = default;
 
 std::optional<Frame> Driver::capture(std::chrono::milliseconds timeout) {
   return parts_->presenter.capture(timeout);
+}
+
+std::optional<RawPicture> Driver::capture_texture(std::uint64_t storage, std::chrono::milliseconds timeout) {
+  return parts_->presenter.capture_texture(storage, timeout);
+}
+
+std::optional<std::string> Driver::trace_frame(std::chrono::milliseconds timeout) {
+  return parts_->renderer.trace().take(timeout);
 }
 
 std::string Driver::describe() const {

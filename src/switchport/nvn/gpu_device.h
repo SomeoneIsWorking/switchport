@@ -49,9 +49,6 @@ public:
   [[nodiscard]] std::uint32_t subgroup_size() const {
     return subgroup_size_;
   }
-  [[nodiscard]] std::uint64_t host_import_alignment() const {
-    return host_import_alignment_;
-  }
   [[nodiscard]] VkFormatProperties3 format_properties(VkFormat format) const;
   void wait_idle() const {
     vkDeviceWaitIdle(device_);
@@ -72,7 +69,6 @@ private:
   VkPhysicalDeviceLimits limits_{};
   VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_{};
   std::uint32_t subgroup_size_ = 0;
-  std::uint64_t host_import_alignment_ = 0;
 };
 
 /// A buffer the renderer owns, with its address and, when the CPU can write it, its mapping.

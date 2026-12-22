@@ -3,7 +3,9 @@
 #include <lucent/log.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 
 namespace switchport::nvn {
@@ -12,6 +14,9 @@ namespace {
 
 /// Draws after which work is sent on, so the graphics card starts before the frame is complete.
 constexpr std::uint32_t kDrawsPerBatch = 1000;
+
+/// A graphics card that takes longer than this has stopped.
+constexpr std::chrono::seconds kLongestDrain{10};
 
 /// The translator's support buffer; every entry takes 16 bytes.
 struct SupportBuffer {
@@ -41,7 +46,7 @@ Renderer::Renderer(const GpuDevice &device)
               [this] {
                 pass_.leave();
               }),
-      shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_),
+      shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_, trace_),
       transfers_(stream_, pools_, images_) {}
 
 Renderer::~Renderer() {
@@ -51,10 +56,10 @@ Renderer::~Renderer() {
 void Renderer::fill_pools() {
   // A pool of the graphics card's own memory starts with what the program had in it.
   for (Pool *pool : pools_.take_unfilled()) {
-    auto source = std::make_shared<ImportedMemory>(device_, pool->memory, pool->size);
-    const VkBufferCopy region{.srcOffset = 0, .dstOffset = 0, .size = pool->size};
-    vkCmdCopyBuffer(stream_.early_commands(), source->handle(), pool->device.handle(), 1, &region);
-    stream_.on_finished([source] {});
+    const Transient source = stream_.transient().take(pool->size, 16);
+    std::memcpy(source.data, pool->memory, pool->size);
+    const VkBufferCopy region{.srcOffset = source.offset, .dstOffset = 0, .size = pool->size};
+    vkCmdCopyBuffer(stream_.early_commands(), source.buffer, pool->device.handle(), 1, &region);
   }
 }
 
@@ -84,11 +89,17 @@ void Renderer::flush(const PresentSync &present) {
   bound_descriptors_ = 0;
   support_buffer_ = 0;
   since_flush_ = 0;
-  pools_.release(stream_.finished());
+}
+
+void Renderer::drain() {
+  const std::uint64_t ticket = stream_.ticket();
+  flush();
+  stream_.wait(ticket, kLongestDrain);
 }
 
 void Renderer::next_frame() {
   images_.next_frame();
+  trace_.next_frame();
 }
 
 void Renderer::open_commands() {
@@ -116,12 +127,15 @@ void Renderer::run(const CommandHeader &header, const std::uint8_t *data) {
   switch (header.op) {
   case Op::SetRenderTargets:
     pass_.set_targets(payload<SetRenderTargets>(data));
+    trace_targets(payload<SetRenderTargets>(data));
     state_.targets_changed();
     break;
   case Op::ClearColor:
+    trace_.line("clear color {}", payload<ClearColor>(data).target);
     pass_.clear(payload<ClearColor>(data), state_.scissor(0));
     break;
   case Op::ClearDepthStencil:
+    trace_.line("clear depth {}", payload<ClearDepthStencil>(data).depth);
     pass_.clear(payload<ClearDepthStencil>(data), state_.scissor(0));
     break;
   case Op::BindProgram:
@@ -152,12 +166,21 @@ void Renderer::run(const CommandHeader &header, const std::uint8_t *data) {
     barrier_waiting_ = true;
     break;
   case Op::CopyBuffer:
+    trace_.line("copy buffer, {} bytes", payload<CopyBuffer>(data).size);
     transfer<CopyBuffer>(data);
     break;
   case Op::CopyBufferTexture:
+    trace_.line("copy {} texture {:#x}, {}x{}",
+                payload<CopyBufferTexture>(data).to_texture ? "to" : "from",
+                payload<CopyBufferTexture>(data).texture.texture->storage,
+                payload<CopyBufferTexture>(data).region.width,
+                payload<CopyBufferTexture>(data).region.height);
     transfer<CopyBufferTexture>(data);
     break;
   case Op::CopyTexture:
+    trace_.line("copy texture {:#x} to {:#x}",
+                payload<CopyTexture>(data).source.texture->storage,
+                payload<CopyTexture>(data).destination.texture->storage);
     transfer<CopyTexture>(data);
     break;
   case Op::ClearBuffer:
@@ -167,6 +190,10 @@ void Renderer::run(const CommandHeader &header, const std::uint8_t *data) {
     transfer<ClearTexture>(data);
     break;
   case Op::UpdateBuffer:
+    trace_.line("update buffer {:#x}+{:#x}, {} words",
+                payload<UpdateBuffer>(data).buffer,
+                payload<UpdateBuffer>(data).offset,
+                payload<UpdateBuffer>(data).count);
     transfer<UpdateBuffer>(data);
     break;
   case Op::ReportValue:
@@ -180,6 +207,44 @@ void Renderer::run(const CommandHeader &header, const std::uint8_t *data) {
     break;
   default:
     break;
+  }
+}
+
+void Renderer::trace_targets(const SetRenderTargets &targets) {
+  if (!trace_.on()) {
+    return;
+  }
+  const auto show = [this](std::string_view kind, const TextureUse &use) {
+    if (use.texture != nullptr) {
+      trace_.line("target {} {:#x} {}x{} format {:#x}",
+                  kind,
+                  use.texture->storage,
+                  use.texture->shape.width,
+                  use.texture->shape.height,
+                  static_cast<std::uint32_t>(use.texture->shape.format));
+    }
+  };
+  for (std::uint32_t i = 0; i < targets.color_count; ++i) {
+    show("color", targets.color.at(i));
+  }
+  show("depth", targets.depth);
+}
+
+void Renderer::trace_program(std::size_t first, std::size_t count) {
+  if (!trace_.on()) {
+    return;
+  }
+  for (std::size_t stage = first; stage < first + count; ++stage) {
+    if (program_.at(stage) != nullptr) {
+      trace_.line("  stage {} {:016x}", stage, program_.at(stage)->hash);
+    }
+  }
+  trace_.line("  {}", state_.describe());
+  for (std::size_t i = 0; i < 2; ++i) {
+    const NVNbufferRange &range = bindings_.vertex_buffers().at(i);
+    if (range.size != 0) {
+      trace_.line("  vertices {} at {:#x}+{:#x}: {}", i, range.address, range.size, words(pools_, range, 56));
+    }
   }
 }
 
@@ -364,7 +429,19 @@ bool Renderer::draw_quads(const Draw &command) {
 }
 
 void Renderer::draw(const Draw &command) {
+  trace_.line("draw {}: {} from {}, {} instances", command.primitive, command.count, command.first, command.instances);
+  if (trace_.on() && command.index_type != Draw::kNoIndices) {
+    const NVNbufferRange indices{.address = command.indices,
+                                 .size = std::uint64_t{command.count} << command.index_type};
+    trace_.line("  indices {} at {:#x}, base {}: {}",
+                command.index_type,
+                command.indices,
+                command.base_vertex,
+                words(pools_, indices, 6));
+  }
+  trace_program(0, kGraphicsStages.size());
   if (command.count == 0 || command.instances == 0 || !prepare_draw(command.primitive)) {
+    trace_.line("  skipped");
     return;
   }
   if (command.primitive == NVN_DRAW_PRIMITIVE_QUADS) {
@@ -383,6 +460,8 @@ void Renderer::draw(const Draw &command) {
 void Renderer::draw(const DrawIndirect &command) {
   const auto arguments = pools_.find(command.arguments);
   const auto count = command.draw_count == 0 ? std::nullopt : pools_.find(command.draw_count);
+  trace_.line("draw {} indirect", command.primitive);
+  trace_program(0, kGraphicsStages.size());
   if (!arguments || (command.draw_count != 0 && !count) || !prepare_draw(command.primitive)) {
     return;
   }
@@ -415,6 +494,8 @@ void Renderer::dispatch(const Dispatch &command) {
   if (code == nullptr || (command.arguments != 0 && !arguments)) {
     return;
   }
+  trace_.line("dispatch {}x{}x{}", command.groups[0], command.groups[1], command.groups[2]);
+  trace_program(NVN_SHADER_STAGE_COMPUTE, 1);
   // Results of one dispatch are in place for the next: the console's games rely on it without asking.
   open_commands();
   const Bindings::Set set = [&] {

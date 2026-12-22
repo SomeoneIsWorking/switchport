@@ -281,6 +281,42 @@ bool DrawState::take(const CommandHeader &header, const std::uint8_t *data) {
   return true;
 }
 
+std::string DrawState::describe() const {
+  const BlendStateRecord &blend = blend_[0];
+  const VkRect2D cut = scissor(0);
+  std::string text = std::format("viewport {},{} {}x{}, scissor {},{} {}x{}, blend {} colour {}*{} {} alpha {}*{} {}, "
+                                 "channels {:#x}, depth test {} write {} compare {}, stencil {}, streams",
+                                 viewport().x,
+                                 viewport().y,
+                                 viewport().width,
+                                 viewport().height,
+                                 cut.offset.x,
+                                 cut.offset.y,
+                                 cut.extent.width,
+                                 cut.extent.height,
+                                 color_.blend_enable & 1,
+                                 blend.source_color,
+                                 blend.destination_color,
+                                 static_cast<int>(blend.color_equation),
+                                 blend.source_alpha,
+                                 blend.destination_alpha,
+                                 static_cast<int>(blend.alpha_equation),
+                                 channels_.mask & 0xF,
+                                 static_cast<int>(depth_.depth_test),
+                                 static_cast<int>(depth_.depth_write),
+                                 static_cast<int>(depth_.depth_function),
+                                 static_cast<int>(depth_.stencil_test));
+  for (std::uint32_t i = 0; i < attribute_count_; ++i) {
+    std::format_to(std::back_inserter(text),
+                   " {}:{:#x}@{}/{}",
+                   static_cast<int>(attributes_.at(i).stream),
+                   static_cast<int>(attributes_.at(i).format),
+                   static_cast<int>(attributes_.at(i).offset),
+                   static_cast<int>(streams_.at(attributes_.at(i).stream).stride));
+  }
+  return text;
+}
+
 VkRect2D DrawState::scissor(std::uint32_t index) const {
   const NVNrectangle &scissor = scissors_.at(index);
   const int right = std::max(scissor.x, 0) == scissor.x ? scissor.width : scissor.width + scissor.x;

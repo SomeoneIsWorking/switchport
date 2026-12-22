@@ -70,6 +70,7 @@ private:
 
 class TransferMemory final : public Object {
 public:
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): address and size, as everywhere
   TransferMemory(std::uint64_t address, std::uint64_t size) : address(address), size(size) {}
   const std::uint64_t address;
   const std::uint64_t size;
@@ -87,8 +88,8 @@ public:
 class ResourceLimit final : public Object {};
 class ProcessObject final : public Object {};
 
-enum class ThreadState { Created, Ready, Running, Waiting, Finished };
-enum class WaitReason { None, Sleep, Objects, Mutex, Condition, Address, Host };
+enum class ThreadState : std::uint8_t { Created, Ready, Running, Waiting, Finished };
+enum class WaitReason : std::uint8_t { None, Sleep, Objects, Mutex, Condition, Address, Host };
 
 inline constexpr int kLowestPriority = 63;
 

@@ -40,7 +40,7 @@ void decommit(std::uint64_t base, std::uint64_t size) {
 }
 
 void protect(std::uint64_t base, std::uint64_t size, bool read, bool write) {
-  const int flags = (read ? PROT_READ : 0) | (write ? PROT_WRITE : 0);
+  const auto flags = static_cast<int>((read ? unsigned{PROT_READ} : 0U) | (write ? unsigned{PROT_WRITE} : 0U));
   check(mprotect(pointer(base), size, flags) == 0, "protect", base, size);
 }
 
@@ -48,6 +48,12 @@ void move(std::uint64_t destination, std::uint64_t source, std::uint64_t size) {
   void *moved = mremap(pointer(source), size, size, MREMAP_MAYMOVE | MREMAP_FIXED, pointer(destination));
   check(moved == pointer(destination), "move", source, size);
   map_empty(source, size, MAP_FIXED);
+}
+
+std::uint64_t allocate(std::uint64_t size) {
+  void *mapped = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  check(mapped != MAP_FAILED, "allocate", 0, size);
+  return reinterpret_cast<std::uint64_t>(mapped);
 }
 
 void unreserve(std::uint64_t base, std::uint64_t size) {

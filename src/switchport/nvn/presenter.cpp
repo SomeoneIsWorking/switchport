@@ -78,8 +78,62 @@ void Presenter::show(TextureInfo &texture, bool upper_left) {
     renderer_.open_commands();
     record_capture(texture, upper_left);
   }
+  const auto wanted_texture = [this] {
+    const std::lock_guard lock(capture_mutex_);
+    return std::exchange(wanted_texture_, std::nullopt);
+  }();
+  if (wanted_texture) {
+    renderer_.open_commands();
+    record_texture(*wanted_texture);
+  }
   renderer_.flush();
   renderer_.next_frame();
+}
+
+void Presenter::record_texture(std::uint64_t storage) {
+  Image *image = renderer_.images().at(storage);
+  if (image == nullptr || image->samples != VK_SAMPLE_COUNT_1_BIT) {
+    return;
+  }
+  const FormatInfo &format = renderer_.images().held_format(image->textures.front()->shape.format);
+  const std::size_t bytes = std::size_t{(image->extent.width + format.block_width - 1U) / format.block_width} *
+                            ((image->extent.height + format.block_height - 1U) / format.block_height) *
+                            format.block_bytes;
+  GpuStream &stream = renderer_.stream();
+  const Transient copy = stream.readback().take(bytes, 256);
+  const VkImageAspectFlags aspect = format.is_depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+  const VkBufferImageCopy region{
+      .bufferOffset = copy.offset,
+      .bufferRowLength = 0,
+      .bufferImageHeight = 0,
+      .imageSubresource = {.aspectMask = aspect, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
+      .imageOffset = {},
+      .imageExtent = {.width = image->extent.width, .height = image->extent.height, .depth = 1}};
+  vkCmdCopyImageToBuffer(stream.commands(), image->handle, VK_IMAGE_LAYOUT_GENERAL, copy.buffer, 1, &region);
+  image->used = stream.ticket();
+  stream.on_finished([this,
+                      copy,
+                      bytes,
+                      width = image->extent.width,
+                      height = image->extent.height,
+                      number = static_cast<std::uint32_t>(format.vulkan)] {
+    {
+      const std::lock_guard lock(capture_mutex_);
+      texture_ =
+          RawPicture{.width = width, .height = height, .format = number, .bytes = {copy.data, copy.data + bytes}};
+    }
+    captured_.notify_all();
+  });
+}
+
+std::optional<RawPicture> Presenter::capture_texture(std::uint64_t storage, std::chrono::milliseconds timeout) {
+  std::unique_lock lock(capture_mutex_);
+  wanted_texture_ = storage;
+  texture_.reset();
+  captured_.wait_for(lock, timeout, [this] {
+    return texture_.has_value();
+  });
+  return std::exchange(texture_, std::nullopt);
 }
 
 std::optional<Frame> Presenter::capture(std::chrono::milliseconds timeout) {

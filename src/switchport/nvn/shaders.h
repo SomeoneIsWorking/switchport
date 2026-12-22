@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -112,6 +113,10 @@ class ShaderStore {
 public:
   ShaderStore(const GpuDevice &device, const DescriptorLayout &layout) : device_(device), layout_(layout) {}
   ~ShaderStore();
+  /// For maintainers: keeps every translation as a file. Call before the first shader.
+  void write_to(std::filesystem::path folder) {
+    folder_ = std::move(folder);
+  }
   ShaderStore(const ShaderStore &) = delete;
   ShaderStore &operator=(const ShaderStore &) = delete;
 
@@ -127,10 +132,12 @@ public:
 private:
   [[nodiscard]] std::unique_ptr<ShaderVariant>
   translate(ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const;
+  void write(const ShaderCode &code, std::span<const std::uint32_t> words) const;
   [[nodiscard]] VkShaderEXT create(const ShaderCode &code, std::span<const std::uint32_t> words) const;
 
   const GpuDevice &device_;
   const DescriptorLayout &layout_;
+  std::filesystem::path folder_;
   std::mutex mutex_;
   std::unordered_map<std::uint64_t, std::unique_ptr<ShaderCode>> codes_;
   std::vector<std::unique_ptr<ProgramInfo>> programs_;

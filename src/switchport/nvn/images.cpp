@@ -189,7 +189,7 @@ Image *ImageStore::find_shared(const TextureInfo &texture) const {
 
 Image &ImageStore::create(TextureInfo &texture, bool as_storage) {
   const TextureShape &shape = texture.shape;
-  const FormatInfo &format = format_info(shape.format);
+  const FormatInfo &format = held_format(shape.format);
   auto owned = std::make_unique<Image>();
   Image &image = *owned;
   image.serial = next_serial_++;
@@ -382,11 +382,20 @@ void ImageStore::upload(TextureInfo &texture, Image &image, const std::uint8_t *
                        .imageExtent = extent});
     total += rows_of(level).slice_bytes * extent.depth * image.layers;
   }
-  const Transient staging = stream_.transient().take(total, 256);
+  const bool unpacks = is_unpacked(texture.shape.format);
+  Transient staging;
+  std::uint8_t *target = nullptr;
+  if (unpacks) {
+    blocks_.resize(total);
+    target = blocks_.data();
+  } else {
+    staging = stream_.transient().take(total, 256);
+    target = staging.data;
+  }
   for (std::uint32_t level = 0; level < image.levels; ++level) {
     const VkExtent3D extent = texture.shape.extent(level);
     TextureLayout::Rows rows = rows_of(level);
-    rows.data = staging.data + regions[level].bufferOffset;
+    rows.data = target + regions[level].bufferOffset;
     for (std::uint32_t layer = 0; layer < image.layers; ++layer) {
       texture.layout.read(
           texels, level, layer, {.width = extent.width, .height = extent.height, .depth = extent.depth}, rows);
@@ -394,12 +403,60 @@ void ImageStore::upload(TextureInfo &texture, Image &image, const std::uint8_t *
     }
     regions[level].bufferOffset += staging.offset;
   }
+  if (unpacks) {
+    for (std::uint32_t level = 0; level < image.levels; ++level) {
+      VkExtent3D extent = texture.shape.extent(level);
+      extent.depth *= image.layers;
+      const TextureLayout::Rows rows = rows_of(level);
+      const Transient texels_of_level =
+          unpack(texture.shape.format, target + regions[level].bufferOffset, rows.row_bytes, rows.slice_bytes, extent);
+      regions[level].bufferOffset = texels_of_level.offset;
+      vkCmdCopyBufferToImage(
+          commands_for(image), texels_of_level.buffer, image.handle, VK_IMAGE_LAYOUT_GENERAL, 1, &regions[level]);
+    }
+    return;
+  }
   vkCmdCopyBufferToImage(commands_for(image),
                          staging.buffer,
                          image.handle,
                          VK_IMAGE_LAYOUT_GENERAL,
                          static_cast<std::uint32_t>(regions.size()),
                          regions.data());
+}
+
+const FormatInfo &ImageStore::held_format(NVNformat format) const {
+  const FormatInfo &own = format_info(format);
+  if (!AstcDecoder::is_astc(own) ||
+      (device_.format_properties(own.vulkan).optimalTilingFeatures & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT) != 0) {
+    return own;
+  }
+  return format_info(format >= NVN_FORMAT_RGBA_ASTC_4x4_SRGB ? NVN_FORMAT_RGBA8_SRGB : NVN_FORMAT_RGBA8);
+}
+
+Transient ImageStore::unpack(
+    NVNformat format, const std::uint8_t *blocks, std::size_t row_bytes, std::size_t slice_bytes, VkExtent3D extent) {
+  constexpr std::size_t kTexelBytes = 4;
+  const FormatInfo &from = format_info(format);
+  const std::size_t picture = std::size_t{extent.width} * extent.height * kTexelBytes;
+  const std::size_t tight = std::size_t{(extent.width + from.block_width - 1U) / from.block_width} * from.block_bytes;
+  const std::size_t rows = (extent.height + from.block_height - 1U) / from.block_height;
+  const Transient target = stream_.transient().take(picture * extent.depth, 256);
+  // Decoding reads and writes around its place, which is slow in memory meant for the graphics card.
+  texels_.resize(picture);
+  std::vector<std::uint8_t> gathered;
+  for (std::uint32_t slice = 0; slice < extent.depth; ++slice) {
+    const std::uint8_t *source = blocks + slice * slice_bytes;
+    if (row_bytes != tight) {
+      gathered.resize(tight * rows);
+      for (std::size_t row = 0; row < rows; ++row) {
+        std::memcpy(gathered.data() + row * tight, source + row * row_bytes, tight);
+      }
+      source = gathered.data();
+    }
+    astc_.decode(from, source, extent.width, extent.height, texels_.data());
+    std::memcpy(target.data + slice * picture, texels_.data(), picture);
+  }
+  return target;
 }
 
 void ImageStore::refresh(TextureInfo &texture, Image &image) {
@@ -434,6 +491,15 @@ void ImageStore::refresh(TextureInfo &texture, Image &image) {
   if (content == image.content) {
     return;
   }
+  if (!fresh) {
+    lucent::debug("texture",
+                  "new texels for {}x{} format {:#x} at {:#x}, revision {}",
+                  image.extent.width,
+                  image.extent.height,
+                  static_cast<std::uint32_t>(texture.shape.format),
+                  texture.storage,
+                  revision);
+  }
   image.content = content;
   upload(texture, image, texels);
 }
@@ -446,8 +512,9 @@ Image &ImageStore::use(TextureInfo &texture, Intent intent, bool as_storage) {
   if (intent == Intent::Write && image.written != stream_.ticket()) {
     image.written = stream_.ticket();
     Pool *pool = texture.pool;
-    if (pool != nullptr && pool->cpu_visible() && image.samples == VK_SAMPLE_COUNT_1_BIT &&
-        copies_plainly(format_info(texture.shape.format))) {
+    // Programs read rows; what is in the console's block order only the graphics card reads.
+    if (texture.shape.linear() && pool != nullptr && pool->cpu_visible() && image.samples == VK_SAMPLE_COUNT_1_BIT &&
+        copies_plainly(format_info(texture.shape.format)) && !is_unpacked(texture.shape.format)) {
       to_write_back_.emplace_back(&texture, &image);
     }
   }
@@ -491,7 +558,7 @@ ResolvedView ImageStore::view(TextureInfo &texture, const TextureViewRecord &vie
 }
 
 VkImageView ImageStore::create_view(const Image &image, const ViewKey &key, const ResolvedView &range) const {
-  const FormatInfo &format = format_info(key.format);
+  const FormatInfo &format = held_format(key.format);
   VkImageAspectFlags aspects = format.aspects();
   if (key.use == ViewUse::Sampled && format.is_depth && format.has_stencil) {
     aspects = key.reads_stencil != 0 ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -565,6 +632,12 @@ void ImageStore::write_back(TextureInfo &texture, Image &image) {
                                  .imageExtent = extent};
   vkCmdCopyImageToBuffer(stream_.commands(), image.handle, VK_IMAGE_LAYOUT_GENERAL, copy.buffer, 1, &region);
   image.returning = stream_.ticket();
+  lucent::debug("texture",
+                "{}x{} format {:#x} at {:#x} goes back to the program",
+                extent.width,
+                extent.height,
+                static_cast<std::uint32_t>(texture.shape.format),
+                texture.storage);
   stream_.on_finished([&texture, &image, memory = pool->memory + texture.offset, data = copy.data, row, slice, extent] {
     TextureLayout::Rows rows{.data = data, .row_bytes = row, .slice_bytes = slice};
     for (std::uint32_t layer = 0; layer < image.layers; ++layer) {
@@ -585,6 +658,16 @@ void ImageStore::finish_batch() {
     }
     to_write_back_.clear();
   }
+}
+
+Image *ImageStore::at(std::uint64_t storage) const {
+  Image *latest = nullptr;
+  for (auto [each, end] = images_.equal_range(storage); each != end; ++each) {
+    if (latest == nullptr || each->second->used > latest->used) {
+      latest = each->second.get();
+    }
+  }
+  return latest;
 }
 
 void ImageStore::next_frame() {

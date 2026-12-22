@@ -71,9 +71,9 @@ void add_pools(Functions &f, DriverContext c) {
   f.add("nvnMemoryPoolFinalize", [c](NVNmemoryPool *pool) {
     if (Pool *gone = std::exchange(record<PoolRecord>(pool)->pool, nullptr); gone != nullptr) {
       c.renderer.images().pool_gone(*gone);
-      c.thread.post([c, gone] {
-        GpuStream &stream = c.renderer.stream();
-        c.renderer.pools().retire(gone, stream.ticket());
+      c.thread.run_now([c, gone] {
+        c.renderer.drain();
+        c.renderer.pools().remove(gone);
       });
     }
   });

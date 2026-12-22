@@ -23,6 +23,8 @@ struct GameOptions {
   bool hidden = false;
   /// For maintainers: guest places such as "main+0x1234" whose arguments are logged each time they are reached.
   std::vector<std::string> watches;
+  /// For maintainers: where every shader is written as SPIR-V; empty for nowhere.
+  std::filesystem::path shader_folder;
   std::uint32_t display_width = 1920;
   std::uint32_t display_height = 1080;
 };

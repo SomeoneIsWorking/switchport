@@ -43,6 +43,8 @@ public:
   RenderThread &operator=(const RenderThread &) = delete;
 
   void post(std::function<void()> job);
+  /// Posts a job and waits until it is done or will never be.
+  void run_now(std::function<void()> job);
   /// Finishes the jobs posted so far and takes no more.
   void stop();
 

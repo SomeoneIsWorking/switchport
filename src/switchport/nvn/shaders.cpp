@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <format>
+#include <fstream>
 #include <string>
 
 namespace switchport::nvn {
@@ -84,6 +86,8 @@ constexpr std::uint32_t kControlMagic = 0x98761234;
 constexpr std::uint32_t kGraphicsMagic = 0x12345678;
 constexpr std::uint32_t kComputeMagic = 0x12345679;
 constexpr std::size_t kCodeHeader = 0x30;
+/// The hardware's own header in front of the instructions of graphics stages.
+constexpr std::size_t kProgramHeader = 0x50;
 constexpr std::size_t kComputeCode = 0x100;
 constexpr std::uint32_t kLargestCode = 1U << 24;
 constexpr std::int32_t kLocalMemory = 0x1000;
@@ -230,8 +234,13 @@ std::uint32_t ShaderStore::code_bytes(const std::uint8_t *control) {
 
 ShaderCode *ShaderStore::intern(const std::uint8_t *control, const std::uint8_t *code) {
   const std::uint32_t bytes = code_bytes(control);
-  if (code == nullptr || bytes <= kComputeCode || bytes > kLargestCode) {
-    lucent::error("nvn", "a shader's control section or code is not one: {} bytes of code", bytes);
+  const std::size_t smallest =
+      code != nullptr && read<std::uint32_t>(code, 0) == kComputeMagic ? kComputeCode : kCodeHeader + kProgramHeader;
+  if (code == nullptr || bytes <= smallest || bytes > kLargestCode) {
+    lucent::error("nvn",
+                  "a shader's control section or code is not one: {} bytes of code, first {:#x}",
+                  bytes,
+                  code == nullptr ? 0 : read<std::uint32_t>(code, 0));
     return nullptr;
   }
   const std::uint32_t magic = read<std::uint32_t>(code, 0);
@@ -382,9 +391,20 @@ ShaderStore::translate(ShaderCode &code, const ShaderState &state, const BoundSl
     variant->resources.push_back(resource);
   }
   variant->output_map = static_cast<std::uint32_t>(result->fragment_output_map);
+  write(code, {result->code, static_cast<std::size_t>(result->code_words)});
   variant->handle = create(code, {result->code, static_cast<std::size_t>(result->code_words)});
   sps_free(result);
   return variant;
+}
+
+void ShaderStore::write(const ShaderCode &code, std::span<const std::uint32_t> words) const {
+  if (folder_.empty()) {
+    return;
+  }
+  const std::string name =
+      std::format("{:016x}-{}.{}.spv", code.hash, static_cast<int>(code.stage), code.variants.size());
+  std::ofstream(folder_ / name, std::ios::binary)
+      .write(reinterpret_cast<const char *>(words.data()), static_cast<std::streamsize>(words.size_bytes()));
 }
 
 VkShaderEXT ShaderStore::create(const ShaderCode &code, std::span<const std::uint32_t> words) const {

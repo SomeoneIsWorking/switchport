@@ -14,6 +14,7 @@ namespace switchport::loader {
 /// Read-only bytes inside the player's packages. Reads are safe from several threads.
 class PackageStorage {
 public:
+  // NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a handle and its size
   PackageStorage(std::intptr_t handle, std::int64_t size) : handle_(handle), size_(size) {}
   ~PackageStorage();
   PackageStorage(const PackageStorage &) = delete;

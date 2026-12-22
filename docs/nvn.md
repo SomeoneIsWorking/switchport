@@ -17,13 +17,21 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 
 | Pool | On the host |
 |---|---|
-| The CPU may touch it | The guest's own memory, imported into Vulkan |
+| The CPU may touch it | Vulkan memory placed at the guest's own address; ordinary pages with the same content return when the pool ends |
 | No CPU access | A buffer on the graphics card, filled from the guest memory at first use |
 | Virtual | Addresses only, with a table of what is mapped where |
 
 - A texture is a Vulkan image filled from its storage. Storage the CPU may write is compared by hash once a frame, at
   the texture's first use. An image the GPU wrote goes back to storage at the end of the batch when the CPU may read it.
 - Descriptor pools hold this driver's own 32 bytes in each slot of the guest's memory.
+
+- ASTC is decoded to RGBA8 on the processor (`nvn/astc_decoder.h`) where the graphics card has none.
+
+## Looking inside
+
+- `Driver::trace_frame` returns one frame as text: targets, draws with shaders, state, first vertex and uniform words,
+  textures. `Driver::capture_texture` returns one texture's texels.
+- `Options::shader_folder` keeps every shader as SPIR-V, named by hash and stage.
 
 ## Contracts
 
@@ -37,6 +45,5 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 ## Not there yet
 
 Each logs one line when a program uses it: alpha test, `DrawTexture`, clears of some channels only, clears of part of a
-texture, arrays of textures in shaders, transform feedback, conditional rendering, `WaitEvent`, viewport swizzles, ASTC
-where the graphics card has none, occlusion counts, tessellation of anything but triangles, uploads to a depth and
+texture, arrays of textures in shaders, transform feedback, conditional rendering, `WaitEvent`, viewport swizzles, occlusion counts, tessellation of anything but triangles, uploads to a depth and
 stencil texture, copies between formats of one storage, virtual textures larger than what is mapped.

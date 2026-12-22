@@ -29,6 +29,13 @@ private:
   /// A region of a texture as Vulkan names it: `z` counts layers or slices.
   Place place(const TextureUse &use, const NVNcopyRegion &region, ImageStore::Intent intent);
 
+  /// A copy to a texture whose image holds other texels than the program's.
+  void copy_unpacked(const CopyBufferTexture &command,
+                     const Place &where,
+                     const PoolPlace &buffer,
+                     std::uint64_t row_bytes,
+                     std::uint64_t slice_bytes);
+
   GpuStream &stream_;
   PoolStore &pools_;
   ImageStore &images_;

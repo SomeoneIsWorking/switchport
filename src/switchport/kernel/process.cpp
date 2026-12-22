@@ -281,7 +281,17 @@ void Process::supervisor_call(cpu::Core &core, std::uint32_t number) {
 }
 
 void Process::fault(cpu::Core &core, std::uint64_t pc, std::uint64_t address, const char *what) {
-  report_fault(core, std::format("{} {:#x} at {}", what, address, locate(pc)));
+  const memory::Block block = memory_.query(address);
+  report_fault(core,
+               std::format("{} {:#x} at {}; the block there is {:#x}+{:#x}, kind {}, permission {}, attribute {}",
+                           what,
+                           address,
+                           locate(pc),
+                           block.base,
+                           block.size,
+                           static_cast<std::uint32_t>(block.kind),
+                           block.permission,
+                           block.attribute));
 }
 
 std::string Process::call_chain(std::uint64_t pc, std::uint64_t link, std::uint64_t frame) const {

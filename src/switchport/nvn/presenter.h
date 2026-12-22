@@ -28,6 +28,8 @@ public:
 
   /// Waits for the next presented picture; nothing when none comes in time.
   [[nodiscard]] std::optional<Frame> capture(std::chrono::milliseconds timeout);
+  /// Waits for the texels at a place in the program's memory as they are after the next frame.
+  [[nodiscard]] std::optional<RawPicture> capture_texture(std::uint64_t storage, std::chrono::milliseconds timeout);
   [[nodiscard]] std::uint64_t presented() const {
     return presented_;
   }
@@ -40,6 +42,7 @@ private:
   };
 
   void record_capture(TextureInfo &texture, bool upper_left);
+  void record_texture(std::uint64_t storage);
 
   Renderer &renderer_;
   mutable std::mutex schedule_mutex_;
@@ -51,6 +54,8 @@ private:
   std::condition_variable captured_;
   bool capture_wanted_ = false;
   std::optional<Frame> capture_;
+  std::optional<std::uint64_t> wanted_texture_;
+  std::optional<RawPicture> texture_;
 };
 
 } // namespace switchport::nvn

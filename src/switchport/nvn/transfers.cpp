@@ -68,6 +68,18 @@ void Transfers::run(const CopyBufferTexture &command) {
     return;
   }
   const FormatInfo &format = format_info(command.texture.texture->shape.format);
+  lucent::debug("texture",
+                "copy {} {:#x} format {:#x}: {}x{} at {},{},{}, strides {} {}",
+                command.to_texture ? "to" : "from",
+                command.texture.texture->storage,
+                static_cast<std::uint32_t>(command.texture.texture->shape.format),
+                command.region.width,
+                command.region.height,
+                command.region.xoffset,
+                command.region.yoffset,
+                command.region.zoffset,
+                command.row_stride,
+                command.image_stride);
   const Place where =
       place(command.texture, command.region, command.to_texture ? ImageStore::Intent::Write : ImageStore::Intent::Read);
   const std::uint64_t row =
@@ -76,6 +88,10 @@ void Transfers::run(const CopyBufferTexture &command) {
           : std::uint64_t{(where.extent.width + format.block_width - 1U) / format.block_width} * format.block_bytes;
   const std::uint64_t rows = (where.extent.height + format.block_height - 1U) / format.block_height;
   const std::uint64_t slice = command.image_stride != 0 ? command.image_stride : row * rows;
+  if (images_.is_unpacked(command.texture.texture->shape.format)) {
+    copy_unpacked(command, where, *buffer, row, slice);
+    return;
+  }
   const VkBufferImageCopy region{.bufferOffset = buffer->offset,
                                  .bufferRowLength =
                                      static_cast<std::uint32_t>(row / format.block_bytes * format.block_width),
@@ -90,6 +106,27 @@ void Transfers::run(const CopyBufferTexture &command) {
     vkCmdCopyImageToBuffer(
         stream_.commands(), where.image, VK_IMAGE_LAYOUT_GENERAL, buffer->pool->buffer(), 1, &region);
   }
+}
+
+void Transfers::copy_unpacked(const CopyBufferTexture &command,
+                              const Place &where,
+                              const PoolPlace &buffer,
+                              std::uint64_t row_bytes,
+                              std::uint64_t slice_bytes) {
+  if (!command.to_texture || !buffer.pool->cpu_visible()) {
+    lucent::error("nvn", "a copy {} an ASTC texture is not implemented", command.to_texture ? "on the GPU to" : "from");
+    return;
+  }
+  const VkExtent3D extent{where.extent.width, where.extent.height, where.extent.depth * where.layers.layerCount};
+  const Transient texels = images_.unpack(
+      command.texture.texture->shape.format, buffer.pool->memory + buffer.offset, row_bytes, slice_bytes, extent);
+  const VkBufferImageCopy region{.bufferOffset = texels.offset,
+                                 .bufferRowLength = 0,
+                                 .bufferImageHeight = 0,
+                                 .imageSubresource = where.layers,
+                                 .imageOffset = where.offset,
+                                 .imageExtent = where.extent};
+  vkCmdCopyBufferToImage(stream_.commands(), texels.buffer, where.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
 }
 
 void Transfers::run(const CopyTexture &command) {
@@ -111,8 +148,8 @@ void Transfers::run(const CopyTexture &command) {
   const Place to = place(command.destination,
                          command.resolve ? whole(command.destination) : command.destination_region,
                          ImageStore::Intent::Write);
-  const FormatInfo &from_format = format_info(command.source.texture->shape.format);
-  const FormatInfo &to_format = format_info(command.destination.texture->shape.format);
+  const FormatInfo &from_format = images_.held_format(command.source.texture->shape.format);
+  const FormatInfo &to_format = images_.held_format(command.destination.texture->shape.format);
   const bool from_samples = command.source.texture->shape.samples > 1;
   if (from_samples && command.destination.texture->shape.samples <= 1) {
     const VkImageResolve region{.srcSubresource = from.layers,

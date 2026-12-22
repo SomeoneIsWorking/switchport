@@ -68,7 +68,8 @@ internal static unsafe class ShaderExports
         }
         catch (Exception error)
         {
-            Interop.Fail(error);
+            // The message alone rarely tells which part of the translator gave up.
+            Interop.Fail(new InvalidOperationException(error.ToString(), error));
             return null;
         }
     }

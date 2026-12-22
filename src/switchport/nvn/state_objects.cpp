@@ -165,7 +165,7 @@ void add_multisample(Functions &f) {
 
 void add_polygon(Functions &f) {
   f.add("nvnPolygonStateSetDefaults", [](NVNpolygonState *state) {
-    *record<PolygonRecord>(state) = {.cull_face = NVN_FACE_BACK,
+    *record<PolygonRecord>(state) = {.cull_face = NVN_FACE_NONE,
                                      .front_face = NVN_FRONT_FACE_CCW,
                                      .mode = NVN_POLYGON_MODE_FILL,
                                      .offset_enables = 0};

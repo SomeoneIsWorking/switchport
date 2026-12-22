@@ -2,6 +2,7 @@
 
 #include "switchport/nvn/commands.h"
 #include "switchport/nvn/descriptor_layout.h"
+#include "switchport/nvn/frame_trace.h"
 #include "switchport/nvn/images.h"
 #include "switchport/nvn/samplers.h"
 #include "switchport/nvn/shaders.h"
@@ -20,7 +21,8 @@ public:
            GpuStream &stream,
            PoolStore &pools,
            ImageStore &images,
-           ShaderStore &shaders);
+           ShaderStore &shaders,
+           FrameTrace &trace);
 
   void take(const BindBuffers &command);
   void take(const BindHandles &command);
@@ -117,6 +119,7 @@ private:
   PoolStore &pools_;
   ImageStore &images_;
   ShaderStore &shaders_;
+  FrameTrace &trace_;
   std::array<Stage, kStages> stages_{};
   std::array<NVNbufferRange, kVertexStreams> vertex_buffers_{};
   bool vertex_buffers_changed_ = true;

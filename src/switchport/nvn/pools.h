@@ -13,13 +13,15 @@
 
 namespace switchport::nvn {
 
-/// Guest memory as a Vulkan buffer: the GPU reads and writes the very pages the program does.
-class ImportedMemory {
+/// Guest memory as a Vulkan buffer: the graphics card's memory takes the place of the program's pages, with their
+/// content, so both use the same bytes. The driver never has to look at pages the program manages.
+class SharedMemory {
 public:
-  ImportedMemory(const GpuDevice &device, std::uint8_t *memory, std::uint64_t size);
-  ~ImportedMemory();
-  ImportedMemory(const ImportedMemory &) = delete;
-  ImportedMemory &operator=(const ImportedMemory &) = delete;
+  SharedMemory(const GpuDevice &device, std::uint8_t *memory, std::uint64_t size);
+  /// Puts ordinary pages with the same content back. Nothing may use the memory meanwhile.
+  ~SharedMemory();
+  SharedMemory(const SharedMemory &) = delete;
+  SharedMemory &operator=(const SharedMemory &) = delete;
 
   [[nodiscard]] VkBuffer handle() const {
     return buffer_;
@@ -29,7 +31,11 @@ public:
   }
 
 private:
+  [[nodiscard]] std::uint32_t memory_type(std::uint32_t allowed) const;
+
   const GpuDevice &device_;
+  std::uint8_t *place_;
+  std::uint64_t size_;
   VkBuffer buffer_ = VK_NULL_HANDLE;
   VkDeviceMemory memory_ = VK_NULL_HANDLE;
   VkDeviceAddress address_ = 0;
@@ -45,7 +51,7 @@ struct Pool {
 
   /// Set once the pool has a buffer; only then does it have an address.
   std::atomic<VkDeviceAddress> address{0};
-  std::unique_ptr<ImportedMemory> imported;
+  std::unique_ptr<SharedMemory> shared;
   GpuBuffer device;
 
   /// Virtual pools: which physical pages are where.
@@ -63,7 +69,7 @@ struct Pool {
     return (flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) != 0;
   }
   [[nodiscard]] VkBuffer buffer() const {
-    return imported != nullptr ? imported->handle() : device.handle();
+    return shared != nullptr ? shared->handle() : device.handle();
   }
 };
 
@@ -94,9 +100,8 @@ public:
   PoolStore &operator=(const PoolStore &) = delete;
 
   Pool *create(std::uint8_t *memory, std::uint64_t size, std::uint32_t flags);
-  /// The pool is gone for the program; its memory stays until `release` is told the GPU is done with it.
-  void retire(Pool *pool, std::uint64_t ticket);
-  void release(std::uint64_t finished_ticket);
+  /// Gives the memory back to the program. Neither the GPU nor the renderer may still use the pool.
+  void remove(Pool *pool);
 
   [[nodiscard]] VkDeviceAddress address(Pool &pool);
   /// Nothing when no pool is at the address.
@@ -115,11 +120,6 @@ public:
   [[nodiscard]] std::vector<Pool *> take_unfilled();
 
 private:
-  struct Retired {
-    std::uint64_t ticket = 0;
-    std::unique_ptr<Pool> pool;
-  };
-
   static constexpr std::uint64_t kFirstVirtualIdentity = 1ULL << 60;
 
   const GpuDevice &device_;
@@ -127,7 +127,6 @@ private:
   mutable std::shared_mutex mutex_;
   std::map<Pool *, std::unique_ptr<Pool>> pools_;
   std::map<VkDeviceAddress, Pool *> by_address_;
-  std::vector<Retired> retired_;
   std::vector<Pool *> unfilled_;
 };
 

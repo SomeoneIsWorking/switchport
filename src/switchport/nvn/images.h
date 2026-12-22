@@ -1,5 +1,6 @@
 #pragma once
 
+#include "switchport/nvn/astc_decoder.h"
 #include "switchport/nvn/gpu_stream.h"
 #include "switchport/nvn/pools.h"
 #include "switchport/nvn/texture_layout.h"
@@ -116,10 +117,22 @@ public:
   Image &use(TextureInfo &texture, Intent intent, bool as_storage = false);
   [[nodiscard]] ResolvedView view(TextureInfo &texture, const TextureViewRecord &view, ViewUse use);
 
+  /// The format of a texture's image: plain RGBA for ASTC where the graphics card has none.
+  [[nodiscard]] const FormatInfo &held_format(NVNformat format) const;
+  [[nodiscard]] bool is_unpacked(NVNformat format) const {
+    return &held_format(format) != &format_info(format);
+  }
+  /// The picture made of rows of ASTC blocks, ready for a copy to its image; rows of blocks are `row_bytes` apart.
+  Transient unpack(
+      NVNformat format, const std::uint8_t *blocks, std::size_t row_bytes, std::size_t slice_bytes, VkExtent3D extent);
+
   /// Records what has to follow the batch's own commands: texels the program will read.
   void finish_batch();
   /// Once a frame: frees images nothing uses any more, and looks at the program's memory again.
   void next_frame();
+
+  /// The image last used for a place in memory, or null.
+  [[nodiscard]] Image *at(std::uint64_t storage) const;
 
   /// Grows when a texture got another image, so descriptors of it are stale.
   [[nodiscard]] std::uint64_t generation() const {
@@ -157,6 +170,9 @@ private:
   GpuStream &stream_;
   PoolStore &pools_;
   std::function<void()> leave_rendering_;
+  AstcDecoder astc_;
+  std::vector<std::uint8_t> blocks_;
+  std::vector<std::uint8_t> texels_;
 
   mutable std::mutex textures_mutex_;
   std::unordered_map<TextureKey, std::unique_ptr<TextureInfo>, TextureKeyHash> textures_;

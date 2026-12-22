@@ -94,8 +94,10 @@ Bindings::Bindings(const GpuDevice &device,
                    GpuStream &stream,
                    PoolStore &pools,
                    ImageStore &images,
-                   ShaderStore &shaders)
-    : device_(device), layout_(layout), stream_(stream), pools_(pools), images_(images), shaders_(shaders) {}
+                   ShaderStore &shaders,
+                   FrameTrace &trace)
+    : device_(device), layout_(layout), stream_(stream), pools_(pools), images_(images), shaders_(shaders),
+      trace_(trace) {}
 
 void Bindings::forget() {
   for (Stage &stage : stages_) {
@@ -332,6 +334,14 @@ void Bindings::describe_uniform(const Stage &stage,
   }
   const std::uint32_t slot = resource.slot - kFirstProgramBuffer;
   const NVNbufferRange range = slot < stage.uniform.size() ? stage.uniform.at(slot) : NVNbufferRange{};
+  if (trace_.on()) {
+    trace_.line("    uniform {} {} at {:#x}+{:#x}: {}",
+                static_cast<int>(code.stage),
+                slot,
+                range.address,
+                range.size,
+                words(pools_, range, 20));
+  }
   write_buffer(set, resource.binding, range.address, clamp(range.address, std::min(range.size, kLargestUniform)));
 }
 
@@ -420,6 +430,19 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
     return;
   }
   const SamplerInfo *sampler = this->sampler(handle);
+  trace_.line("    texture {:#x} {}x{} format {:#x}, view {}, sampler {}",
+              what.storage,
+              what.shape.width,
+              what.shape.height,
+              static_cast<std::uint32_t>(what.shape.format),
+              static_cast<std::uint32_t>(texture->view.set),
+              sampler == nullptr ? std::string("missing")
+                                 : std::format("min {} mag {} levels {}..{} anisotropy {}",
+                                               static_cast<int>(sampler->state.min_filter),
+                                               static_cast<int>(sampler->state.mag_filter),
+                                               sampler->state.min_lod,
+                                               sampler->state.max_lod,
+                                               sampler->state.anisotropy));
   const Image &image = images_.use(what, ImageStore::Intent::Read);
   CachedDescriptor &cached = cache_[handle];
   const std::uint32_t bytes = layout_.descriptor_bytes(resource.binding);
@@ -455,6 +478,12 @@ void Bindings::describe_image(const Stage &stage, const ShaderResource &resource
         set, resource.binding, address, clamp(address, what.layout.size()), format_info(format_of(*texture)).vulkan);
     return;
   }
+  trace_.line("    image {:#x} {}x{} format {:#x}{}",
+              what.storage,
+              what.shape.width,
+              what.shape.height,
+              static_cast<std::uint32_t>(what.shape.format),
+              resource.is_written ? ", written" : "");
   images_.use(what, resource.is_written ? ImageStore::Intent::Write : ImageStore::Intent::Read, true);
   const VkDescriptorImageInfo place{.sampler = VK_NULL_HANDLE,
                                     .imageView = images_.view(what, texture->view, ViewUse::Storage).view,

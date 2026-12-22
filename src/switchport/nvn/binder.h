@@ -27,7 +27,7 @@ public:
       raw = integer_ < kRegisters ? core_.x(integer_++) : pop();
     }
     Value value;
-    std::memcpy(&value, &raw, sizeof(value));
+    std::memcpy(static_cast<void *>(&value), &raw, sizeof(value));
     return value;
   }
 

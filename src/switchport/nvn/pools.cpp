@@ -1,5 +1,7 @@
 #include "switchport/nvn/pools.h"
 
+#include "switchport/memory/host_pages.h"
+
 #include <lucent/log.h>
 
 #include <algorithm>
@@ -18,12 +20,10 @@ constexpr VkBufferUsageFlags kPoolUsage =
 
 } // namespace
 
-ImportedMemory::ImportedMemory(const GpuDevice &device, std::uint8_t *memory, std::uint64_t size) : device_(device) {
-  constexpr auto kHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
-  const VkExternalMemoryBufferCreateInfo external{
-      .sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, .pNext = nullptr, .handleTypes = kHandle};
+SharedMemory::SharedMemory(const GpuDevice &device, std::uint8_t *memory, std::uint64_t size)
+    : device_(device), place_(memory), size_(size) {
   const VkBufferCreateInfo buffer{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                                  .pNext = &external,
+                                  .pNext = nullptr,
                                   .flags = 0,
                                   .size = size,
                                   .usage = kPoolUsage,
@@ -33,37 +33,69 @@ ImportedMemory::ImportedMemory(const GpuDevice &device, std::uint8_t *memory, st
   check(vkCreateBuffer(device.handle(), &buffer, nullptr, &buffer_), "create a buffer for the program's memory");
   VkMemoryRequirements needs;
   vkGetBufferMemoryRequirements(device.handle(), buffer_, &needs);
-  VkMemoryHostPointerPropertiesEXT host{
-      .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT, .pNext = nullptr, .memoryTypeBits = 0};
-  check(vkGetMemoryHostPointerPropertiesEXT(device.handle(), kHandle, memory, &host),
-        "ask how the graphics card can read the program's memory");
-  const std::uint32_t types = needs.memoryTypeBits & host.memoryTypeBits;
-  if (types == 0) {
-    check(VK_ERROR_FEATURE_NOT_PRESENT, "find a memory type for the program's memory");
+  if (needs.size > size) {
+    check(VK_ERROR_FEATURE_NOT_PRESENT, "fit a buffer into the program's memory");
   }
-  const VkImportMemoryHostPointerInfoEXT import{.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
-                                                .pNext = nullptr,
-                                                .handleType = kHandle,
-                                                .pHostPointer = memory};
   const VkMemoryAllocateFlagsInfo flags{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
-                                        .pNext = &import,
+                                        .pNext = nullptr,
                                         .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT,
                                         .deviceMask = 0};
   const VkMemoryAllocateInfo allocation{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
                                         .pNext = &flags,
                                         .allocationSize = size,
-                                        .memoryTypeIndex = static_cast<std::uint32_t>(std::countr_zero(types))};
+                                        .memoryTypeIndex = memory_type(needs.memoryTypeBits)};
   check(vkAllocateMemory(device.handle(), &allocation, nullptr, &memory_),
-        "share the program's memory with the graphics card");
+        "allocate memory shared with the graphics card");
+  void *elsewhere = nullptr;
+  check(vkMapMemory(device.handle(), memory_, 0, VK_WHOLE_SIZE, 0, &elsewhere), "map memory of the graphics card");
+  std::memcpy(elsewhere, memory, size);
+  vkUnmapMemory(device.handle(), memory_);
+  const VkMemoryMapPlacedInfoEXT place{
+      .sType = VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT, .pNext = nullptr, .pPlacedAddress = memory};
+  const VkMemoryMapInfoKHR map{.sType = VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR,
+                               .pNext = &place,
+                               .flags = VK_MEMORY_MAP_PLACED_BIT_EXT,
+                               .memory = memory_,
+                               .offset = 0,
+                               .size = VK_WHOLE_SIZE};
+  void *mapped = nullptr;
+  check(vkMapMemory2KHR(device.handle(), &map, &mapped),
+        "put the graphics card's memory where the program has its own");
   check(vkBindBufferMemory(device.handle(), buffer_, memory_, 0), "bind the program's memory");
   const VkBufferDeviceAddressInfo address{
       .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .pNext = nullptr, .buffer = buffer_};
   address_ = vkGetBufferDeviceAddress(device.handle(), &address);
 }
 
-ImportedMemory::~ImportedMemory() {
+SharedMemory::~SharedMemory() {
+  const std::uint64_t pages = memory::host::allocate(size_);
+  std::memcpy(reinterpret_cast<void *>(pages), place_, size_); // NOLINT(performance-no-int-to-ptr): a host address
+  const VkMemoryUnmapInfoKHR unmap{.sType = VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR,
+                                   .pNext = nullptr,
+                                   .flags = VK_MEMORY_UNMAP_RESERVE_BIT_EXT,
+                                   .memory = memory_};
+  if (vkUnmapMemory2KHR(device_.handle(), &unmap) != VK_SUCCESS) {
+    lucent::error("nvn", "the graphics driver keeps the program's memory");
+  }
+  memory::host::move(reinterpret_cast<std::uint64_t>(place_), pages, size_);
+  memory::host::unreserve(pages, size_);
   vkDestroyBuffer(device_.handle(), buffer_, nullptr);
   vkFreeMemory(device_.handle(), memory_, nullptr);
+}
+
+std::uint32_t SharedMemory::memory_type(std::uint32_t allowed) const {
+  VkPhysicalDeviceMemoryProperties has;
+  vkGetPhysicalDeviceMemoryProperties(device_.physical(), &has);
+  // Programs read their pools too, so the CPU's cache matters more than the graphics card's distance.
+  constexpr VkMemoryPropertyFlags kWanted =
+      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+  for (std::uint32_t type = 0; type < has.memoryTypeCount; ++type) {
+    if ((allowed >> type & 1) != 0 && (has.memoryTypes[type].propertyFlags & kWanted) == kWanted) {
+      return type;
+    }
+  }
+  check(VK_ERROR_FEATURE_NOT_PRESENT, "find memory both the program and the graphics card can use");
+  return 0;
 }
 
 PoolStore::~PoolStore() = default;
@@ -93,8 +125,8 @@ VkDeviceAddress PoolStore::address(Pool &pool) {
     return pool.address;
   }
   if (pool.cpu_visible()) {
-    pool.imported = std::make_unique<ImportedMemory>(device_, pool.memory, pool.size);
-    pool.address = pool.imported->address();
+    pool.shared = std::make_unique<SharedMemory>(device_, pool.memory, pool.size);
+    pool.address = pool.shared->address();
   } else if (pool.is_virtual()) {
     lucent::error("nvn", "a buffer in a virtual memory pool of {:#x} bytes is not supported", pool.size);
     return 0;
@@ -107,30 +139,11 @@ VkDeviceAddress PoolStore::address(Pool &pool) {
   return pool.address;
 }
 
-void PoolStore::retire(Pool *pool, std::uint64_t ticket) {
+void PoolStore::remove(Pool *pool) {
   const std::unique_lock lock(mutex_);
-  const auto found = pools_.find(pool);
-  if (found == pools_.end()) {
-    return;
-  }
-  retired_.push_back({.ticket = ticket, .pool = std::move(found->second)});
-  pools_.erase(found);
-}
-
-void PoolStore::release(std::uint64_t finished_ticket) {
-  std::vector<Retired> finished;
-  {
-    const std::unique_lock lock(mutex_);
-    const auto kept = std::ranges::partition(retired_, [finished_ticket](const Retired &each) {
-      return each.ticket <= finished_ticket;
-    });
-    finished.assign(std::make_move_iterator(retired_.begin()), std::make_move_iterator(kept.begin()));
-    retired_.erase(retired_.begin(), kept.begin());
-    for (const Retired &each : finished) {
-      by_address_.erase(each.pool->address);
-      std::erase(unfilled_, each.pool.get());
-    }
-  }
+  by_address_.erase(pool->address);
+  std::erase(unfilled_, pool);
+  pools_.erase(pool);
 }
 
 std::optional<PoolPlace> PoolStore::find(VkDeviceAddress address) const {

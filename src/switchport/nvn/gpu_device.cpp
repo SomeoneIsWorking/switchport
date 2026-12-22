@@ -18,7 +18,8 @@ namespace {
 constexpr std::array kDeviceExtensions = {
     VK_EXT_SHADER_OBJECT_EXTENSION_NAME,
     VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME,
-    VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME,
+    VK_KHR_MAP_MEMORY_2_EXTENSION_NAME,
+    VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME,
     VK_EXT_ROBUSTNESS_2_EXTENSION_NAME,
     VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME,
     VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME,
@@ -47,6 +48,7 @@ struct FeatureChain {
   VkPhysicalDevicePrimitiveTopologyListRestartFeaturesEXT list_restart{};
   VkPhysicalDeviceIndexTypeUint8FeaturesEXT small_indices{};
   VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisors{};
+  VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed_maps{};
 
   FeatureChain() {
     void **tail = &base.pNext;
@@ -67,6 +69,7 @@ struct FeatureChain {
     link(provoking_vertex, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT);
     link(list_restart, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIMITIVE_TOPOLOGY_LIST_RESTART_FEATURES_EXT);
     link(divisors, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT);
+    link(placed_maps, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
     link(small_indices, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES_EXT);
   }
   FeatureChain(const FeatureChain &) = delete;
@@ -163,10 +166,7 @@ void GpuDevice::pick_physical_device() {
   if (physical_ == VK_NULL_HANDLE) {
     throw std::runtime_error("no graphics card with a driver new enough was found: update the graphics driver");
   }
-  VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{};
-  host.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT;
   descriptor_.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT;
-  descriptor_.pNext = &host;
   VkPhysicalDeviceVulkan11Properties vulkan11{};
   vulkan11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES;
   vulkan11.pNext = &descriptor_;
@@ -174,10 +174,8 @@ void GpuDevice::pick_physical_device() {
   properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
   properties.pNext = &vulkan11;
   vkGetPhysicalDeviceProperties2(physical_, &properties);
-  descriptor_.pNext = nullptr;
   limits_ = properties.properties.limits;
   subgroup_size_ = vulkan11.subgroupSize;
-  host_import_alignment_ = host.minImportedHostPointerAlignment;
   lucent::info("gpu", "{}", properties.properties.deviceName);
 
   std::uint32_t families = 0;
@@ -199,9 +197,10 @@ void GpuDevice::create_device() {
   FeatureChain features;
   vkGetPhysicalDeviceFeatures2(physical_, &features.base);
   if (features.shader_object.shaderObject == VK_FALSE || features.descriptor_buffer.descriptorBuffer == VK_FALSE ||
-      features.robustness.nullDescriptor == VK_FALSE) {
-    throw std::runtime_error(
-        "the graphics driver lacks shader objects, descriptor buffers or null descriptors: update it");
+      features.robustness.nullDescriptor == VK_FALSE || features.placed_maps.memoryMapPlaced == VK_FALSE ||
+      features.placed_maps.memoryUnmapReserve == VK_FALSE) {
+    throw std::runtime_error("the graphics driver lacks shader objects, descriptor buffers, null descriptors or memory "
+                             "at chosen addresses: update it");
   }
   features.base.features.robustBufferAccess = VK_TRUE;
   features.descriptor_buffer.descriptorBufferCaptureReplay = VK_FALSE;
