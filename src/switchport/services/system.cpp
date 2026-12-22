@@ -6,6 +6,8 @@
 #include "switchport/services/controllers.h"
 #include "switchport/services/display.h"
 #include "switchport/services/files.h"
+#include "switchport/services/guest_log.h"
+#include "switchport/services/internet.h"
 #include "switchport/services/network.h"
 #include "switchport/services/settings.h"
 #include "switchport/services/time.h"
@@ -42,15 +44,23 @@ public:
 System::System(SystemOptions options, const loader::GamePackages& packages, input::ControllerSource& controllers)
     : options_(std::move(options)) {
     const auto saves = std::make_shared<SaveStore>(options_.save_folder);
+    // The console makes the player's save before it starts a program.
+    saves->create(SaveKind::Account, 0);
     const auto clock = std::make_shared<Clock>();
     const auto pads = std::make_shared<ControllerPanel>(controllers);
-    provide("set:", [this] { return create_settings(options_.language); });
+    provide("set", [this] { return create_settings(options_.language); });
     provide("apm", [] { return create_performance_manager(); });
     provide("appletOE", [this, saves] { return create_application_proxies(options_, saves); });
     provide("acc:u0", [this] { return create_accounts(options_.user_name); });
     provide("aoc:u", [this, &packages] { return create_add_ons(options_.program_id, packages.add_ons()); });
     provide("fsp-srv", [this, saves, &packages] { return create_file_systems(options_.program_id, packages, saves); });
     provide("hid", [pads] { return create_controllers(pads); });
+    provide("bsd:u", [] { return create_sockets(); });
+    provide("sfdnsres", [] { return create_name_lookup(); });
+    provide("nsd:u", [] { return create_server_names(); });
+    provide("ssl", [] { return create_tls(); });
+    provide("ectx:aw", [] { return create_error_context(); });
+    provide("lm", [] { return create_guest_log(); });
     provide("nifm:u", [] { return create_network(); });
     provide("pctl", [] { return create_parental_control(); });
     provide("pctl:a", [] { return create_parental_control(); });

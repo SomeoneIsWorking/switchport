@@ -9,4 +9,7 @@
     <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)../build/managed/obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
     <BaseOutputPath>$(MSBuildThisFileDirectory)../build/managed/bin/$(MSBuildProjectName)/</BaseOutputPath>
   </PropertyGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true' or $(MSBuildProjectName.StartsWith('switchport_'))">
+    <LinkerArg Include="-Wl,-soname,$(MSBuildProjectName).so" Condition="!$(RuntimeIdentifier.StartsWith('win'))" />
+  </ItemGroup>
 </Project>

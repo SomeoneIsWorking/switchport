@@ -20,8 +20,7 @@ internal static unsafe class Interop
     public static void Fail(Exception error) => s_lastError = Encoding.UTF8.GetBytes(error.Message);
 
     /// <summary>Copies the calling thread's last error; returns its length in bytes.</summary>
-    [UnmanagedCallersOnly(EntryPoint = "spm_last_error")]
-    public static int LastError(byte* buffer, int capacity)
+    public static int CopyLastError(byte* buffer, int capacity)
     {
         byte[] text = s_lastError ?? [];
         text.AsSpan(0, Math.Min(text.Length, capacity)).CopyTo(new Span<byte>(buffer, capacity));

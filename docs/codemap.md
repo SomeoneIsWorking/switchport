@@ -4,7 +4,8 @@ Dependencies point down this list: a module uses only those below it.
 
 | Module | Owns | Entry point |
 |---|---|---|
-| `src/switchport/services` | The system services a game talks to | `services/registry.h` |
+| `src/switchport/game` | One game put together: packages, modules, system | `game/game.h` |
+| `src/switchport/services` | The system services a game talks to | `services/system.h` |
 | `src/switchport/nvn` | NVN on Vulkan: objects, command recording, translation of state and shaders, presentation | `nvn/driver.h` |
 | `src/switchport/audio` | Mixing what the audio services play, and the output device | `audio/output.h` |
 | `src/switchport/input` | Host controllers and keyboard as console controllers | `input/controllers.h` |

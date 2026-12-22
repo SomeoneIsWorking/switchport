@@ -14,11 +14,17 @@ namespace switchport::kernel {
 namespace {
 
 inline constexpr std::uint64_t kStubBytes = memory::kPageSize * 16;
-inline constexpr std::uint64_t kStubSize = 8;
+inline constexpr std::uint64_t kStubSize = 16;
 inline constexpr std::uint64_t kThreadLocalSlot = 0x200;
 /// Horizon's own calls end at 0xFF; numbers from here on are host functions.
 inline constexpr std::uint32_t kFirstHostCall = 0x100;
-inline constexpr std::uint32_t kReturnInstruction = 0xD65F03C0;
+/// Returns, or goes on to the guest function in x16 when a host function put one there.
+inline constexpr std::array<std::uint32_t, 3> kStubEnd = {
+    0xB5000050, // cbnz x16, +8
+    0xD65F03C0, // ret
+    0xD61F0200, // br x16
+};
+inline constexpr std::size_t kNextFunctionRegister = 16;
 inline constexpr std::size_t kMaxCallDepth = 24;
 inline constexpr Handle kCurrentThread = 0xFFFF8000;
 
@@ -52,7 +58,7 @@ std::uint32_t Process::add_host_function(std::string name, HostFunction function
 }
 
 void Process::write_stub(std::uint64_t address, std::uint32_t index) {
-    const std::array<std::uint32_t, 2> code = {supervisor_instruction(kFirstHostCall + index), kReturnInstruction};
+    const std::array<std::uint32_t, 4> code = {supervisor_instruction(kFirstHostCall + index), kStubEnd[0], kStubEnd[1], kStubEnd[2]};
     std::memcpy(reinterpret_cast<void*>(address), code.data(), sizeof(code)); // NOLINT(performance-no-int-to-ptr)
 }
 
@@ -72,6 +78,14 @@ void Process::replace(std::uint64_t address, std::string name, HostFunction func
     memory_.protect(page, memory::kPageSize * 2, memory::kRead | memory::kWrite);
     write_stub(address, add_host_function(std::move(name), std::move(function)));
     memory_.protect(page, memory::kPageSize * 2, permission);
+}
+
+void Process::continue_in(cpu::Core& core, std::uint64_t function, std::initializer_list<std::uint64_t> arguments) {
+    std::size_t index = 0;
+    for (const std::uint64_t argument : arguments) {
+        core.set_x(index++, argument);
+    }
+    core.set_x(kNextFunctionRegister, function);
 }
 
 void Process::add_module(Module module) {
@@ -179,6 +193,7 @@ void Process::run_thread(std::size_t index, Thread& thread) {
 
 void Process::supervisor_call(cpu::Core& core, std::uint32_t number) {
     if (number >= kFirstHostCall && number - kFirstHostCall < host_functions_.size()) {
+        core.set_x(kNextFunctionRegister, 0);
         host_functions_[number - kFirstHostCall].function(core);
         return;
     }

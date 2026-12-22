@@ -36,8 +36,8 @@ struct Stick {
 struct ControllerState {
     bool connected = false;
     std::uint64_t buttons = 0;
-    Stick left;
-    Stick right;
+    Stick left{};
+    Stick right{};
 };
 
 using ControllerStates = std::array<ControllerState, kPlayers>;

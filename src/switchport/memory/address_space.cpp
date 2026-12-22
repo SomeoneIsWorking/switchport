@@ -11,6 +11,7 @@ namespace switchport::memory {
 
 namespace {
 
+inline constexpr std::uint64_t kAddressSpaceBase = 0x0080000000;
 inline constexpr std::uint64_t kAddressSpaceEnd = std::uint64_t{1} << 39;
 
 inline constexpr std::uint64_t kCodeBase = 0x0080000000;
@@ -26,25 +27,17 @@ inline constexpr std::uint64_t kThreadLocalSize = 0x0010000000;
 
 } // namespace
 
-AddressSpace::AddressSpace() {
-    blocks_[0] = {};
+AddressSpace::AddressSpace()
+    : whole_{kAddressSpaceBase, kAddressSpaceEnd - kAddressSpaceBase}, code_{kCodeBase, kCodeSize}, alias_{kAliasBase, kAliasSize},
+      heap_{kHeapBase, kHeapSize}, stack_{kStackBase, kStackSize}, thread_local_{kThreadLocalBase, kThreadLocalSize} {
+    blocks_[0] = {.kind = Kind::Inaccessible};
+    blocks_[kAddressSpaceBase] = {};
     blocks_[kAddressSpaceEnd] = {.kind = Kind::Inaccessible};
-    reserve(code_, kCodeBase, kCodeSize);
-    reserve(alias_, kAliasBase, kAliasSize);
-    reserve(heap_, kHeapBase, kHeapSize);
-    reserve(stack_, kStackBase, kStackSize);
-    reserve(thread_local_, kThreadLocalBase, kThreadLocalSize);
+    host::reserve(whole_.base, whole_.size);
 }
 
 AddressSpace::~AddressSpace() {
-    for (const Range& range : {code_, alias_, heap_, stack_, thread_local_}) {
-        host::unreserve(range.base, range.size);
-    }
-}
-
-void AddressSpace::reserve(Range& range, std::uint64_t base, std::uint64_t size) {
-    host::reserve(base, size);
-    range = {.base = base, .size = size};
+    host::unreserve(whole_.base, whole_.size);
 }
 
 void AddressSpace::split(std::uint64_t address) {

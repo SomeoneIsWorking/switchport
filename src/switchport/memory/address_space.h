@@ -57,6 +57,10 @@ public:
     AddressSpace(const AddressSpace&) = delete;
     AddressSpace& operator=(const AddressSpace&) = delete;
 
+    /// Everything a guest may map; it picks addresses for shared memory anywhere in here.
+    [[nodiscard]] const Range& whole() const {
+        return whole_;
+    }
     [[nodiscard]] const Range& code() const {
         return code_;
     }
@@ -98,13 +102,13 @@ private:
         bool operator==(const State&) const = default;
     };
 
-    void reserve(Range& range, std::uint64_t base, std::uint64_t size);
     void split(std::uint64_t address);
     void merge(std::uint64_t base, std::uint64_t end);
     template <typename Change> void change(std::uint64_t base, std::uint64_t size, Change&& apply);
 
     mutable std::mutex mutex_;
     std::map<std::uint64_t, State> blocks_;
+    Range whole_;
     Range code_;
     Range alias_;
     Range heap_;

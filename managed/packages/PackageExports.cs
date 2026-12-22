@@ -17,6 +17,10 @@ internal static unsafe class PackageExports
         public IStorage Storage { get; } = storage;
     }
 
+    /// <summary>Copies the calling thread's last error; returns its length in bytes.</summary>
+    [UnmanagedCallersOnly(EntryPoint = "spm_last_error")]
+    public static int LastError(byte* buffer, int capacity) => Interop.CopyLastError(buffer, capacity);
+
     /// <summary>Opens the packages named in a newline-separated list. Returns 0 on failure.</summary>
     [UnmanagedCallersOnly(EntryPoint = "spm_packages_open")]
     public static nint Open(byte* keyFolder, byte* files)

@@ -30,6 +30,12 @@ find_package(Threads REQUIRED)
 set(SWITCHPORT_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/managed/lib" CACHE PATH
     "Folder of the native libraries tools/build_managed.py publishes")
 
+foreach(library packages shaders)
+  add_library(switchport_${library} SHARED IMPORTED GLOBAL)
+  set_target_properties(switchport_${library} PROPERTIES
+    IMPORTED_LOCATION "${SWITCHPORT_MANAGED_DIR}/switchport_${library}.so")
+endforeach()
+
 file(GLOB_RECURSE SWITCHPORT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/switchport/*.cpp")
 add_library(switchport STATIC ${SWITCHPORT_SOURCES})
 add_library(switchport::switchport ALIAS switchport)
@@ -38,5 +44,4 @@ target_compile_options(switchport PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(switchport
   PUBLIC lucent::lucent Vulkan::Headers
   PRIVATE dynarmic SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS}
-          "${SWITCHPORT_MANAGED_DIR}/switchport_packages.so"
-          "${SWITCHPORT_MANAGED_DIR}/switchport_shaders.so")
+          switchport_packages switchport_shaders)

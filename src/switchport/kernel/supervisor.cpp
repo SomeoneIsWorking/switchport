@@ -292,8 +292,13 @@ void map_shared_memory(const Call& call) {
     }
     const std::uint64_t address = call.arg(1);
     const std::uint64_t size = call.arg(2);
+    auto& memory = call.process.memory();
+    if (!memory.whole().contains(address, size) || !memory.is_free(address, size)) {
+        call.result(result::kInvalidCurrentMemory);
+        return;
+    }
     // The guest usually maps it read-only; the service still has to write.
-    call.process.memory().commit(address, size, Kind::Shared, memory::kRead | memory::kWrite);
+    memory.commit(address, size, Kind::Shared, memory::kRead | memory::kWrite);
     std::memcpy(guest<std::uint8_t>(address), shared->data(), std::min<std::uint64_t>(size, shared->size()));
     shared->moved_to(guest<std::uint8_t>(address));
     call.result(kSuccess);
@@ -503,10 +508,10 @@ void get_info(const Call& call) {
         break;
     }
     case AslrBase:
-        value = 0x8000000;
+        value = memory.whole().base;
         break;
     case AslrSize:
-        value = 0x7FF8000000;
+        value = memory.whole().size;
         break;
     case StackBase:
         value = memory.stack().base;

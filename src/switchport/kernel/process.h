@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -62,6 +63,9 @@ public:
     std::uint64_t expose(std::string name, HostFunction function);
     /// Replaces the guest function at `address` with a host function.
     void replace(std::uint64_t address, std::string name, HostFunction function);
+
+    /// For a host function: when it returns, the guest runs `function` before going back to the caller.
+    static void continue_in(cpu::Core& core, std::uint64_t function, std::initializer_list<std::uint64_t> arguments);
 
     void add_module(Module module);
     [[nodiscard]] const std::vector<Module>& modules() const {

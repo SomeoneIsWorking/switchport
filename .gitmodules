@@ -10,3 +10,9 @@
 [submodule "external/boost"]
 	path = external/boost
 	url = https://github.com/azahar-emu/ext-boost.git
+[submodule "external/volk"]
+	path = external/volk
+	url = https://github.com/zeux/volk.git
+[submodule "external/vma"]
+	path = external/vma
+	url = https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
