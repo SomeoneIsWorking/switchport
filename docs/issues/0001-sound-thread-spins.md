@@ -1,13 +1,14 @@
 ---
 id: "0001"
 title: The game's sound thread spins after its first buffers
-status: investigating
+status: resolved
 symptom: Sparks of Hope presents nothing; IAudioOut.GetReleasedAudioOutBuffersAuto is called without end while the main thread waits for a mutex
 state_items: [S003, S004, S005]
-tags: [sound, scheduling]
+tags: [sound]
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
-All four of the program's buffers are played and returned, and it never queues another. The loop is the sound library's
-own (`main+0x34b2e04` counts the buffers a device wants).
+`nn::audio::GetReleasedAudioOutBuffer` returns the first tag of its array without looking at the count, and the service left the
+array untouched when nothing was released, so the program read an old value as another buffer. `AudioOut` in
+`services/sound.cpp` now clears the array first.

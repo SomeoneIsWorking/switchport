@@ -15,19 +15,19 @@ enum class SaveKind : std::uint8_t { System = 0, Account = 1, Bcat = 2, Device =
 /// kept copy in one step, so an interrupted save leaves the last finished one.
 class SaveStore {
 public:
-    explicit SaveStore(std::filesystem::path folder) : folder_(std::move(folder)) {}
+  explicit SaveStore(std::filesystem::path folder) : folder_(std::move(folder)) {}
 
-    void create(SaveKind kind, std::uint16_t index);
-    /// The working copy of a save, started from the kept one; nothing when it was never created.
-    [[nodiscard]] std::optional<std::filesystem::path> open(SaveKind kind, std::uint16_t index);
-    void commit(const std::filesystem::path& working);
+  void create(SaveKind kind, std::uint16_t index);
+  /// The working copy of a save, started from the kept one; nothing when it was never created.
+  [[nodiscard]] std::optional<std::filesystem::path> open(SaveKind kind, std::uint16_t index);
+  void commit(const std::filesystem::path &working);
 
 private:
-    [[nodiscard]] std::filesystem::path save_folder(SaveKind kind, std::uint16_t index) const;
-    static void recover(const std::filesystem::path& save);
+  [[nodiscard]] std::filesystem::path save_folder(SaveKind kind, std::uint16_t index) const;
+  static void recover(const std::filesystem::path &save);
 
-    std::mutex mutex_;
-    std::filesystem::path folder_;
+  std::mutex mutex_;
+  std::filesystem::path folder_;
 };
 
 } // namespace switchport::services

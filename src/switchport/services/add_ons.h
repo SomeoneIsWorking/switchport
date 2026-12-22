@@ -5,7 +5,7 @@
 namespace switchport::services {
 
 [[nodiscard]] constexpr std::uint64_t add_on_base_id(std::uint64_t program_id) {
-    return program_id + 0x1000;
+  return program_id + 0x1000;
 }
 
 /// Reports the installed add-ons, by index.

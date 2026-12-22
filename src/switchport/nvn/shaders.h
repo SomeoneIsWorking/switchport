@@ -16,14 +16,14 @@ namespace switchport::nvn {
 
 /// The translator's numbers for what a shader reads a texture as.
 enum SamplerKind : std::uint16_t {
-    kSamplerNone = 0,
-    kSampler1D = 1,
-    kSamplerBuffer = 2,
-    kSampler2D = 3,
-    kSampler3D = 4,
-    kSamplerCube = 5,
-    kSamplerArray = 1 << 8,
-    kSamplerMultisample = 1 << 9,
+  kSamplerNone = 0,
+  kSampler1D = 1,
+  kSamplerBuffer = 2,
+  kSampler2D = 3,
+  kSampler3D = 4,
+  kSamplerCube = 5,
+  kSamplerArray = 1 << 8,
+  kSamplerMultisample = 1 << 9,
 };
 [[nodiscard]] std::uint16_t sampler_kind(NVNtextureTarget target);
 
@@ -35,99 +35,105 @@ inline constexpr std::uint32_t kImageSlots = 8;
 /// What is bound in a stage's slots, asked while a shader is chosen.
 class BoundSlots {
 public:
-    virtual ~BoundSlots() = default;
-    [[nodiscard]] virtual std::uint16_t texture_kind(std::uint32_t slot) const = 0;
-    [[nodiscard]] virtual std::uint16_t image_kind(std::uint32_t slot) const = 0;
-    [[nodiscard]] virtual std::uint8_t image_format(std::uint32_t slot) const = 0;
+  virtual ~BoundSlots() = default;
+  [[nodiscard]] virtual std::uint16_t texture_kind(std::uint32_t slot) const = 0;
+  [[nodiscard]] virtual std::uint16_t image_kind(std::uint32_t slot) const = 0;
+  [[nodiscard]] virtual std::uint8_t image_format(std::uint32_t slot) const = 0;
 };
 
 /// State outside a shader's code that its translation depends on.
 struct ShaderState {
-    std::array<std::uint8_t, kVertexAttributes> attributes{};
-    std::array<std::uint8_t, kColorTargets> outputs{};
-    std::uint32_t flags = 0;
-    std::uint8_t topology = 0;
-    float point_size = 1;
+  std::array<std::uint8_t, kVertexAttributes> attributes{};
+  std::array<std::uint8_t, kColorTargets> outputs{};
+  std::uint32_t flags = 0;
+  std::uint8_t topology = 0;
+  float point_size = 1;
 
-    enum Flag : std::uint32_t { kEarlyDepthTest = 1, kOriginUpperLeft = 2, kPointSizeFromShader = 4, kDualSourceBlend = 8 };
-    bool operator==(const ShaderState&) const = default;
+  enum Flag : std::uint32_t {
+    kEarlyDepthTest = 1,
+    kOriginUpperLeft = 2,
+    kPointSizeFromShader = 4,
+    kDualSourceBlend = 8
+  };
+  bool operator==(const ShaderState &) const = default;
 };
 
 enum class ResourceKind : std::uint8_t { UniformBuffer, StorageBuffer, Texture, Image };
 /// One thing a translated shader reads and where the program names it.
 struct ShaderResource {
-    ResourceKind kind = ResourceKind::UniformBuffer;
-    std::uint32_t binding = 0;
-    /// Uniform buffers: the slot. Storage buffers: the uniform buffer that holds the address, at `offset`.
-    std::uint32_t slot = 0;
-    std::uint32_t offset = 0;
-    bool is_written = false;
-    /// Textures: byte offsets of the texture's and the sampler's handle words, and the buffers they are in.
-    std::uint32_t texture_buffer = 0;
-    std::uint32_t texture_offset = 0;
-    std::uint32_t sampler_buffer = 0;
-    std::uint32_t sampler_offset = 0;
-    enum class SamplerSource : std::uint8_t { WithTexture, HandleWord, IdWord, Constant };
-    SamplerSource sampler_source = SamplerSource::WithTexture;
-    std::uint16_t kind_expected = kSamplerNone;
-    std::uint8_t format_expected = 0;
+  ResourceKind kind = ResourceKind::UniformBuffer;
+  std::uint32_t binding = 0;
+  /// Uniform buffers: the slot. Storage buffers: the uniform buffer that holds the address, at `offset`.
+  std::uint32_t slot = 0;
+  std::uint32_t offset = 0;
+  bool is_written = false;
+  /// Textures: byte offsets of the texture's and the sampler's handle words, and the buffers they are in.
+  std::uint32_t texture_buffer = 0;
+  std::uint32_t texture_offset = 0;
+  std::uint32_t sampler_buffer = 0;
+  std::uint32_t sampler_offset = 0;
+  enum class SamplerSource : std::uint8_t { WithTexture, HandleWord, IdWord, Constant };
+  SamplerSource sampler_source = SamplerSource::WithTexture;
+  std::uint16_t kind_expected = kSamplerNone;
+  std::uint8_t format_expected = 0;
 };
 
 struct ShaderVariant {
-    VkShaderEXT handle = VK_NULL_HANDLE;
-    ShaderState state;
-    std::vector<ShaderResource> resources;
-    /// Bytes of the descriptor set up to the last resource.
-    std::uint32_t descriptor_bytes = 0;
-    std::uint32_t output_map = 0;
+  VkShaderEXT handle = VK_NULL_HANDLE;
+  ShaderState state;
+  std::vector<ShaderResource> resources;
+  /// Bytes of the descriptor set up to the last resource.
+  std::uint32_t descriptor_bytes = 0;
+  std::uint32_t output_map = 0;
 };
 
 /// One stage's code as the program gave it.
 struct ShaderCode {
-    NVNshaderStage stage = NVN_SHADER_STAGE_VERTEX;
-    std::uint64_t hash = 0;
-    std::vector<std::uint8_t> code;
-    std::vector<std::uint8_t> constants;
-    std::array<std::int32_t, 3> workgroup{};
-    std::int32_t shared_memory = 0;
-    bool early_depth_test = false;
+  NVNshaderStage stage = NVN_SHADER_STAGE_VERTEX;
+  std::uint64_t hash = 0;
+  std::vector<std::uint8_t> code;
+  std::vector<std::uint8_t> constants;
+  std::array<std::int32_t, 3> workgroup{};
+  std::int32_t shared_memory = 0;
+  bool early_depth_test = false;
 
-    /// The renderer's: translations so far, and the constants on the graphics card.
-    std::vector<std::unique_ptr<ShaderVariant>> variants;
-    GpuBuffer constants_buffer;
+  /// The renderer's: translations so far, and the constants on the graphics card.
+  std::vector<std::unique_ptr<ShaderVariant>> variants;
+  GpuBuffer constants_buffer;
 };
 
 struct ProgramInfo {
-    /// By stage.
-    std::array<ShaderCode*, kStages> stages{};
+  /// By stage.
+  std::array<ShaderCode *, kStages> stages{};
 };
 
 /// Every shader once, with its translations.
 class ShaderStore {
 public:
-    ShaderStore(const GpuDevice& device, const DescriptorLayout& layout) : device_(device), layout_(layout) {}
-    ~ShaderStore();
-    ShaderStore(const ShaderStore&) = delete;
-    ShaderStore& operator=(const ShaderStore&) = delete;
+  ShaderStore(const GpuDevice &device, const DescriptorLayout &layout) : device_(device), layout_(layout) {}
+  ~ShaderStore();
+  ShaderStore(const ShaderStore &) = delete;
+  ShaderStore &operator=(const ShaderStore &) = delete;
 
-    /// A stage from its control section and code; null when they are not a shader.
-    ShaderCode* intern(const std::uint8_t* control, const std::uint8_t* code);
-    [[nodiscard]] static std::uint32_t code_bytes(const std::uint8_t* control);
-    const ProgramInfo* add_program(const ProgramInfo& program);
+  /// A stage from its control section and code; null when they are not a shader.
+  ShaderCode *intern(const std::uint8_t *control, const std::uint8_t *code);
+  [[nodiscard]] static std::uint32_t code_bytes(const std::uint8_t *control);
+  const ProgramInfo *add_program(const ProgramInfo &program);
 
-    /// The translation that fits what is bound, made now if there is none; null when it cannot be translated.
-    const ShaderVariant* find(ShaderCode& code, const ShaderState& state, const BoundSlots& slots);
-    VkDeviceAddress constants(ShaderCode& code) const;
+  /// The translation that fits what is bound, made now if there is none; null when it cannot be translated.
+  const ShaderVariant *find(ShaderCode &code, const ShaderState &state, const BoundSlots &slots);
+  VkDeviceAddress constants(ShaderCode &code) const;
 
 private:
-    [[nodiscard]] std::unique_ptr<ShaderVariant> translate(ShaderCode& code, const ShaderState& state, const BoundSlots& slots) const;
-    [[nodiscard]] VkShaderEXT create(const ShaderCode& code, std::span<const std::uint32_t> words) const;
+  [[nodiscard]] std::unique_ptr<ShaderVariant>
+  translate(ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const;
+  [[nodiscard]] VkShaderEXT create(const ShaderCode &code, std::span<const std::uint32_t> words) const;
 
-    const GpuDevice& device_;
-    const DescriptorLayout& layout_;
-    std::mutex mutex_;
-    std::unordered_map<std::uint64_t, std::unique_ptr<ShaderCode>> codes_;
-    std::vector<std::unique_ptr<ProgramInfo>> programs_;
+  const GpuDevice &device_;
+  const DescriptorLayout &layout_;
+  std::mutex mutex_;
+  std::unordered_map<std::uint64_t, std::unique_ptr<ShaderCode>> codes_;
+  std::vector<std::unique_ptr<ProgramInfo>> programs_;
 };
 
 } // namespace switchport::nvn

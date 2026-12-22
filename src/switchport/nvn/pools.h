@@ -16,118 +16,119 @@ namespace switchport::nvn {
 /// Guest memory as a Vulkan buffer: the GPU reads and writes the very pages the program does.
 class ImportedMemory {
 public:
-    ImportedMemory(const GpuDevice& device, std::uint8_t* memory, std::uint64_t size);
-    ~ImportedMemory();
-    ImportedMemory(const ImportedMemory&) = delete;
-    ImportedMemory& operator=(const ImportedMemory&) = delete;
+  ImportedMemory(const GpuDevice &device, std::uint8_t *memory, std::uint64_t size);
+  ~ImportedMemory();
+  ImportedMemory(const ImportedMemory &) = delete;
+  ImportedMemory &operator=(const ImportedMemory &) = delete;
 
-    [[nodiscard]] VkBuffer handle() const {
-        return buffer_;
-    }
-    [[nodiscard]] VkDeviceAddress address() const {
-        return address_;
-    }
+  [[nodiscard]] VkBuffer handle() const {
+    return buffer_;
+  }
+  [[nodiscard]] VkDeviceAddress address() const {
+    return address_;
+  }
 
 private:
-    const GpuDevice& device_;
-    VkBuffer buffer_ = VK_NULL_HANDLE;
-    VkDeviceMemory memory_ = VK_NULL_HANDLE;
-    VkDeviceAddress address_ = 0;
+  const GpuDevice &device_;
+  VkBuffer buffer_ = VK_NULL_HANDLE;
+  VkDeviceMemory memory_ = VK_NULL_HANDLE;
+  VkDeviceAddress address_ = 0;
 };
 
 /// A program's memory pool.
 struct Pool {
-    std::uint8_t* memory = nullptr;
+  std::uint8_t *memory = nullptr;
+  std::uint64_t size = 0;
+  std::uint32_t flags = 0;
+  /// Tells storage apart: the memory's address, or a made-up one for a pool without memory of its own.
+  std::uint64_t identity = 0;
+
+  /// Set once the pool has a buffer; only then does it have an address.
+  std::atomic<VkDeviceAddress> address{0};
+  std::unique_ptr<ImportedMemory> imported;
+  GpuBuffer device;
+
+  /// Virtual pools: which physical pages are where.
+  struct Mapping {
     std::uint64_t size = 0;
-    std::uint32_t flags = 0;
-    /// Tells storage apart: the memory's address, or a made-up one for a pool without memory of its own.
-    std::uint64_t identity = 0;
+    const Pool *physical = nullptr;
+    std::uint64_t offset = 0;
+  };
+  std::map<std::uint64_t, Mapping> mappings;
 
-    /// Set once the pool has a buffer; only then does it have an address.
-    std::atomic<VkDeviceAddress> address{0};
-    std::unique_ptr<ImportedMemory> imported;
-    GpuBuffer device;
-
-    /// Virtual pools: which physical pages are where.
-    struct Mapping {
-        std::uint64_t size = 0;
-        const Pool* physical = nullptr;
-        std::uint64_t offset = 0;
-    };
-    std::map<std::uint64_t, Mapping> mappings;
-
-    [[nodiscard]] bool cpu_visible() const {
-        return (flags & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL)) == 0;
-    }
-    [[nodiscard]] bool is_virtual() const {
-        return (flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) != 0;
-    }
-    [[nodiscard]] VkBuffer buffer() const {
-        return imported != nullptr ? imported->handle() : device.handle();
-    }
+  [[nodiscard]] bool cpu_visible() const {
+    return (flags & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL)) == 0;
+  }
+  [[nodiscard]] bool is_virtual() const {
+    return (flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) != 0;
+  }
+  [[nodiscard]] VkBuffer buffer() const {
+    return imported != nullptr ? imported->handle() : device.handle();
+  }
 };
 
 /// A GPU address resolved to the buffer and memory behind it.
 struct PoolPlace {
-    Pool* pool = nullptr;
-    std::uint64_t offset = 0;
+  Pool *pool = nullptr;
+  std::uint64_t offset = 0;
 
-    [[nodiscard]] std::uint64_t left() const {
-        return pool->size - offset;
-    }
+  [[nodiscard]] std::uint64_t left() const {
+    return pool->size - offset;
+  }
 };
 
 struct MappingRequest {
-    const NVNmemoryPool* physical;
-    std::int64_t physical_offset;
-    std::int64_t virtual_offset;
-    std::uint64_t size;
-    std::uint64_t storage_class;
+  const NVNmemoryPool *physical;
+  std::int64_t physical_offset;
+  std::int64_t virtual_offset;
+  std::uint64_t size;
+  std::uint64_t storage_class;
 };
 
 /// All live memory pools. Pools the CPU can reach are used where they are; the others get memory of the graphics card.
 class PoolStore {
 public:
-    explicit PoolStore(const GpuDevice& device) : device_(device) {}
-    ~PoolStore();
-    PoolStore(const PoolStore&) = delete;
-    PoolStore& operator=(const PoolStore&) = delete;
+  explicit PoolStore(const GpuDevice &device) : device_(device) {}
+  ~PoolStore();
+  PoolStore(const PoolStore &) = delete;
+  PoolStore &operator=(const PoolStore &) = delete;
 
-    Pool* create(std::uint8_t* memory, std::uint64_t size, std::uint32_t flags);
-    /// The pool is gone for the program; its memory stays until `release` is told the GPU is done with it.
-    void retire(Pool* pool, std::uint64_t ticket);
-    void release(std::uint64_t finished_ticket);
+  Pool *create(std::uint8_t *memory, std::uint64_t size, std::uint32_t flags);
+  /// The pool is gone for the program; its memory stays until `release` is told the GPU is done with it.
+  void retire(Pool *pool, std::uint64_t ticket);
+  void release(std::uint64_t finished_ticket);
 
-    [[nodiscard]] VkDeviceAddress address(Pool& pool);
-    /// Nothing when no pool is at the address.
-    [[nodiscard]] std::optional<PoolPlace> find(VkDeviceAddress address) const;
-    /// Where the CPU sees a GPU address, or null when only the GPU has it.
-    [[nodiscard]] std::uint8_t* host(VkDeviceAddress address, std::uint64_t size) const;
-    /// The program's memory behind a GPU address, also of pools it may no longer write.
-    [[nodiscard]] const std::uint8_t* memory(VkDeviceAddress address, std::uint64_t size) const;
+  [[nodiscard]] VkDeviceAddress address(Pool &pool);
+  /// Nothing when no pool is at the address.
+  [[nodiscard]] std::optional<PoolPlace> find(VkDeviceAddress address) const;
+  /// Where the CPU sees a GPU address, or null when only the GPU has it.
+  [[nodiscard]] std::uint8_t *host(VkDeviceAddress address, std::uint64_t size) const;
+  /// The program's memory behind a GPU address, also of pools it may no longer write.
+  [[nodiscard]] const std::uint8_t *memory(VkDeviceAddress address, std::uint64_t size) const;
 
-    bool map(Pool& pool, std::span<const MappingRequest> requests);
-    /// Bytes of a pool as the CPU has them; `scratch` holds them when they are not in one piece.
-    [[nodiscard]] const std::uint8_t* gather(const Pool& pool, std::uint64_t offset, std::uint64_t size, std::vector<std::uint8_t>& scratch) const;
+  bool map(Pool &pool, std::span<const MappingRequest> requests);
+  /// Bytes of a pool as the CPU has them; `scratch` holds them when they are not in one piece.
+  [[nodiscard]] const std::uint8_t *
+  gather(const Pool &pool, std::uint64_t offset, std::uint64_t size, std::vector<std::uint8_t> &scratch) const;
 
-    /// Pools whose new buffer still has to be filled from the program's memory.
-    [[nodiscard]] std::vector<Pool*> take_unfilled();
+  /// Pools whose new buffer still has to be filled from the program's memory.
+  [[nodiscard]] std::vector<Pool *> take_unfilled();
 
 private:
-    struct Retired {
-        std::uint64_t ticket = 0;
-        std::unique_ptr<Pool> pool;
-    };
+  struct Retired {
+    std::uint64_t ticket = 0;
+    std::unique_ptr<Pool> pool;
+  };
 
-    static constexpr std::uint64_t kFirstVirtualIdentity = 1ULL << 60;
+  static constexpr std::uint64_t kFirstVirtualIdentity = 1ULL << 60;
 
-    const GpuDevice& device_;
-    std::atomic<std::uint64_t> next_virtual_identity_{kFirstVirtualIdentity};
-    mutable std::shared_mutex mutex_;
-    std::map<Pool*, std::unique_ptr<Pool>> pools_;
-    std::map<VkDeviceAddress, Pool*> by_address_;
-    std::vector<Retired> retired_;
-    std::vector<Pool*> unfilled_;
+  const GpuDevice &device_;
+  std::atomic<std::uint64_t> next_virtual_identity_{kFirstVirtualIdentity};
+  mutable std::shared_mutex mutex_;
+  std::map<Pool *, std::unique_ptr<Pool>> pools_;
+  std::map<VkDeviceAddress, Pool *> by_address_;
+  std::vector<Retired> retired_;
+  std::vector<Pool *> unfilled_;
 };
 
 } // namespace switchport::nvn

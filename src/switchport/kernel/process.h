@@ -20,123 +20,135 @@ namespace switchport::kernel {
 
 /// A program module in guest memory.
 struct Module {
-    std::string name;
-    std::string build_id;
-    std::uint64_t base = 0;
-    std::uint64_t text_size = 0;
-    std::uint64_t size = 0;
+  std::string name;
+  std::string build_id;
+  std::uint64_t base = 0;
+  std::uint64_t text_size = 0;
+  std::uint64_t size = 0;
 };
 
 struct ProcessOptions {
-    std::uint64_t program_id = 0;
-    std::uint64_t memory_limit = 0;
-    std::uint64_t system_resource_size = 0;
-    int main_priority = 44;
-    int main_core = 0;
-    std::uint64_t main_stack_size = 0x100000;
-    std::uint64_t core_mask = 7;
+  std::uint64_t program_id = 0;
+  std::uint64_t memory_limit = 0;
+  std::uint64_t system_resource_size = 0;
+  int main_priority = 44;
+  int main_core = 0;
+  std::uint64_t main_stack_size = 0x100000;
+  std::uint64_t core_mask = 7;
 };
 
 /// A host function reached from guest code. Arguments are in the core's registers.
-using HostFunction = std::function<void(cpu::Core&)>;
+using HostFunction = std::function<void(cpu::Core &)>;
 
 /// The guest program: its memory, threads, handles and the emulated cores that run it.
 class Process final : private cpu::CoreEvents {
 public:
-    /// Connects a guest to a named port such as "sm:"; null when there is none.
-    using ConnectPort = std::function<std::shared_ptr<ipc::Session>(std::string_view name)>;
+  /// Connects a guest to a named port such as "sm:"; null when there is none.
+  using ConnectPort = std::function<std::shared_ptr<ipc::Session>(std::string_view name)>;
 
-    Process(ProcessOptions options, ConnectPort connect_port);
-    ~Process() override;
+  Process(ProcessOptions options, ConnectPort connect_port);
+  ~Process() override;
 
-    [[nodiscard]] const ProcessOptions& options() const {
-        return options_;
-    }
-    [[nodiscard]] memory::AddressSpace& memory() {
-        return memory_;
-    }
-    [[nodiscard]] Scheduler& scheduler() {
-        return scheduler_;
-    }
+  [[nodiscard]] const ProcessOptions &options() const {
+    return options_;
+  }
+  [[nodiscard]] memory::AddressSpace &memory() {
+    return memory_;
+  }
+  [[nodiscard]] Scheduler &scheduler() {
+    return scheduler_;
+  }
 
-    /// Makes a host function callable from guest code; returns its guest address.
-    std::uint64_t expose(std::string name, HostFunction function);
-    /// Replaces the guest function at `address` with a host function.
-    void replace(std::uint64_t address, std::string name, HostFunction function);
+  /// Makes a host function callable from guest code; returns its guest address.
+  std::uint64_t expose(std::string name, HostFunction function);
+  /// Replaces the guest function at `address` with a host function.
+  void replace(std::uint64_t address, std::string name, HostFunction function);
 
-    /// For a host function: when it returns, the guest runs `function` before going back to the caller.
-    static void continue_in(cpu::Core& core, std::uint64_t function, std::initializer_list<std::uint64_t> arguments);
+  /// Logs the arguments each time the program reaches `address`, for maintainers. The instruction there must not be
+  /// relative to its own address.
+  void watch(std::uint64_t address);
 
-    /// Where the program looks for what the system says about a fault; it also leaves notes there.
-    [[nodiscard]] std::uint64_t exception_context() const {
-        return exception_context_;
-    }
+  /// For a host function: when it returns, the guest runs `function` before going back to the caller.
+  static void continue_in(cpu::Core &core, std::uint64_t function, std::initializer_list<std::uint64_t> arguments);
 
-    void add_module(Module module);
-    [[nodiscard]] const std::vector<Module>& modules() const {
-        return modules_;
-    }
-    /// "main+0x1234" for an address inside a module.
-    [[nodiscard]] std::string locate(std::uint64_t address) const;
+  /// Where the program looks for what the system says about a fault; it also leaves notes there.
+  [[nodiscard]] std::uint64_t exception_context() const {
+    return exception_context_;
+  }
 
-    void start(std::uint64_t entry);
-    /// Waits until the program ends or `stop` is called.
-    void wait();
-    void stop();
-    [[nodiscard]] bool stopping() const {
-        return stopping_;
-    }
+  void add_module(Module module);
+  [[nodiscard]] const std::vector<Module> &modules() const {
+    return modules_;
+  }
+  /// "main+0x1234" for an address inside a module.
+  [[nodiscard]] std::string locate(std::uint64_t address) const;
 
-    std::shared_ptr<Thread> create_thread(std::uint64_t entry, std::uint64_t argument, std::uint64_t stack_top, int priority, int core);
-    [[nodiscard]] Thread& current(const cpu::Core& core) const;
-    [[nodiscard]] std::shared_ptr<Thread> thread_of(const cpu::Core& core, Handle handle) const;
+  void start(std::uint64_t entry);
+  /// Waits until the program ends or `stop` is called.
+  void wait();
+  void stop();
+  [[nodiscard]] bool stopping() const {
+    return stopping_;
+  }
 
-    Handle add_handle(std::shared_ptr<Object> object);
-    bool close_handle(Handle handle);
-    template <typename Type> [[nodiscard]] std::shared_ptr<Type> object(Handle handle) const {
-        const std::lock_guard lock(handles_mutex_);
-        return handles_.get<Type>(handle);
-    }
-    [[nodiscard]] std::shared_ptr<ipc::Session> connect(std::string_view port) const {
-        return connect_port_(port);
-    }
+  std::shared_ptr<Thread>
+  create_thread(std::uint64_t entry, std::uint64_t argument, std::uint64_t stack_top, int priority, int core);
+  [[nodiscard]] Thread &current(const cpu::Core &core) const;
+  [[nodiscard]] std::shared_ptr<Thread> thread_of(const cpu::Core &core, Handle handle) const;
 
-    void invalidate_code(std::uint64_t base, std::uint64_t size);
-    /// Writes registers, call chain and all threads to the log, then stops the program.
-    void report_fault(cpu::Core& core, std::string_view what);
-    [[nodiscard]] std::string call_chain(std::uint64_t pc, std::uint64_t link, std::uint64_t frame) const;
-    [[nodiscard]] std::string describe() const;
+  Handle add_handle(std::shared_ptr<Object> object);
+  bool close_handle(Handle handle);
+  template <typename Type> [[nodiscard]] std::shared_ptr<Type> object(Handle handle) const {
+    const std::lock_guard lock(handles_mutex_);
+    return handles_.get<Type>(handle);
+  }
+  [[nodiscard]] std::shared_ptr<ipc::Session> connect(std::string_view port) const {
+    return connect_port_(port);
+  }
+
+  void invalidate_code(std::uint64_t base, std::uint64_t size);
+  /// Writes registers, call chain and all threads to the log, then stops the program.
+  void report_fault(cpu::Core &core, std::string_view what);
+  [[nodiscard]] std::string call_chain(std::uint64_t pc, std::uint64_t link, std::uint64_t frame) const;
+  [[nodiscard]] std::string describe() const;
 
 private:
-    void supervisor_call(cpu::Core& core, std::uint32_t number) override;
-    void fault(cpu::Core& core, std::uint64_t pc, std::uint64_t address, const char* what) override;
-    std::uint32_t add_host_function(std::string name, HostFunction function);
-    void write_stub(std::uint64_t address, std::uint32_t index);
-    void run_thread(std::size_t core, Thread& thread);
+  void supervisor_call(cpu::Core &core, std::uint32_t number) override;
+  void fault(cpu::Core &core, std::uint64_t pc, std::uint64_t address, const char *what) override;
+  std::uint32_t add_host_function(std::string name, HostFunction function, bool is_watch = false);
+  [[nodiscard]] std::string describe_argument(std::uint64_t value) const;
+  /// The printable text at an address; empty when there is none worth showing.
+  [[nodiscard]] std::string read_text(std::uint64_t address) const;
+  std::uint64_t take_stub();
+  void write_code(std::uint64_t address, std::span<const std::uint32_t> code);
+  void write_stub(std::uint64_t address, std::uint32_t index);
+  void run_thread(std::size_t core, Thread &thread);
 
-    struct HostEntry {
-        std::string name;
-        HostFunction function;
-    };
+  struct HostEntry {
+    std::string name;
+    HostFunction function;
+    /// Reached in the middle of guest code, so every register must stay as it is.
+    bool is_watch = false;
+  };
 
-    ProcessOptions options_;
-    ConnectPort connect_port_;
-    memory::AddressSpace memory_;
-    cpu::Exclusives exclusives_{kCoreCount};
-    std::array<std::unique_ptr<cpu::Core>, kCoreCount> cores_;
-    std::array<Thread*, kCoreCount> current_{};
-    Scheduler scheduler_;
-    mutable std::mutex handles_mutex_;
-    HandleTable handles_;
-    std::vector<Module> modules_;
-    std::vector<HostEntry> host_functions_;
-    std::uint64_t next_stub_ = 0;
-    std::uint64_t exception_context_ = 0;
-    std::uint64_t next_tls_ = 0;
-    std::mutex threads_mutex_;
-    std::atomic<bool> stopping_{false};
-    std::mutex end_mutex_;
-    std::condition_variable ended_;
+  ProcessOptions options_;
+  ConnectPort connect_port_;
+  memory::AddressSpace memory_;
+  cpu::Exclusives exclusives_{kCoreCount};
+  std::array<std::unique_ptr<cpu::Core>, kCoreCount> cores_;
+  std::array<Thread *, kCoreCount> current_{};
+  Scheduler scheduler_;
+  mutable std::mutex handles_mutex_;
+  HandleTable handles_;
+  std::vector<Module> modules_;
+  std::vector<HostEntry> host_functions_;
+  std::uint64_t next_stub_ = 0;
+  std::uint64_t exception_context_ = 0;
+  std::uint64_t next_tls_ = 0;
+  std::mutex threads_mutex_;
+  std::atomic<bool> stopping_{false};
+  std::mutex end_mutex_;
+  std::condition_variable ended_;
 };
 
 } // namespace switchport::kernel

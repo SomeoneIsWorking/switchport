@@ -12,44 +12,44 @@ namespace switchport::nvn {
 /// clear and closes when something else has to run.
 class RenderPass {
 public:
-    RenderPass(GpuStream& stream, ImageStore& images) : stream_(stream), images_(images) {}
+  RenderPass(GpuStream &stream, ImageStore &images) : stream_(stream), images_(images) {}
 
-    void set_targets(const SetRenderTargets& targets);
-    void clear(const ClearColor& command, const VkRect2D& area);
-    void clear(const ClearDepthStencil& command, const VkRect2D& area);
-    /// Makes sure draws land in the targets.
-    void enter();
-    void leave();
-    /// Clears that were put off until something draws are carried out.
-    void settle();
-    [[nodiscard]] bool open() const {
-        return open_;
-    }
-    [[nodiscard]] const TargetShape& shape() const {
-        return shape_;
-    }
-    [[nodiscard]] VkExtent2D extent() const {
-        return extent_;
-    }
+  void set_targets(const SetRenderTargets &targets);
+  void clear(const ClearColor &command, const VkRect2D &area);
+  void clear(const ClearDepthStencil &command, const VkRect2D &area);
+  /// Makes sure draws land in the targets.
+  void enter();
+  void leave();
+  /// Clears that were put off until something draws are carried out.
+  void settle();
+  [[nodiscard]] bool open() const {
+    return open_;
+  }
+  [[nodiscard]] const TargetShape &shape() const {
+    return shape_;
+  }
+  [[nodiscard]] VkExtent2D extent() const {
+    return extent_;
+  }
 
 private:
-    [[nodiscard]] bool covers(const VkRect2D& area) const;
-    [[nodiscard]] VkRect2D cut(const VkRect2D& area) const;
-    void clear_now(const VkClearAttachment& attachment, const VkRect2D& area);
+  [[nodiscard]] bool covers(const VkRect2D &area) const;
+  [[nodiscard]] VkRect2D cut(const VkRect2D &area) const;
+  void clear_now(const VkClearAttachment &attachment, const VkRect2D &area);
 
-    GpuStream& stream_;
-    ImageStore& images_;
-    SetRenderTargets targets_;
-    TargetShape shape_;
-    VkExtent2D extent_{};
-    std::uint32_t layers_ = 1;
-    /// Clears waiting for rendering to open; the last one is for depth and stencil.
-    static constexpr std::size_t kDepthClear = kColorTargets;
-    std::array<VkClearValue, kColorTargets + 1> clears_{};
-    std::uint32_t pending_colors_ = 0;
-    bool pending_depth_ = false;
-    bool pending_stencil_ = false;
-    bool open_ = false;
+  GpuStream &stream_;
+  ImageStore &images_;
+  SetRenderTargets targets_;
+  TargetShape shape_;
+  VkExtent2D extent_{};
+  std::uint32_t layers_ = 1;
+  /// Clears waiting for rendering to open; the last one is for depth and stencil.
+  static constexpr std::size_t kDepthClear = kColorTargets;
+  std::array<VkClearValue, kColorTargets + 1> clears_{};
+  std::uint32_t pending_colors_ = 0;
+  bool pending_depth_ = false;
+  bool pending_stencil_ = false;
+  bool open_ = false;
 };
 
 } // namespace switchport::nvn

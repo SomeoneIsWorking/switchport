@@ -15,530 +15,597 @@ namespace {
 constexpr std::uint64_t kIdleBatches = 240;
 
 VkImageViewType view_type(NVNtextureTarget target, ViewUse use) {
-    switch (target) {
-    case NVN_TEXTURE_TARGET_1D:
-        return VK_IMAGE_VIEW_TYPE_1D;
-    case NVN_TEXTURE_TARGET_1D_ARRAY:
-        return VK_IMAGE_VIEW_TYPE_1D_ARRAY;
-    case NVN_TEXTURE_TARGET_3D:
-        return use == ViewUse::Target ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_3D;
-    case NVN_TEXTURE_TARGET_2D_ARRAY:
-    case NVN_TEXTURE_TARGET_2D_MULTISAMPLE_ARRAY:
-        return VK_IMAGE_VIEW_TYPE_2D_ARRAY;
-    case NVN_TEXTURE_TARGET_CUBEMAP:
-        return use == ViewUse::Sampled ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
-    case NVN_TEXTURE_TARGET_CUBEMAP_ARRAY:
-        return use == ViewUse::Sampled ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
-    default:
-        return use == ViewUse::Target ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
-    }
+  switch (target) {
+  case NVN_TEXTURE_TARGET_1D:
+    return VK_IMAGE_VIEW_TYPE_1D;
+  case NVN_TEXTURE_TARGET_1D_ARRAY:
+    return VK_IMAGE_VIEW_TYPE_1D_ARRAY;
+  case NVN_TEXTURE_TARGET_3D:
+    return use == ViewUse::Target ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_3D;
+  case NVN_TEXTURE_TARGET_2D_ARRAY:
+  case NVN_TEXTURE_TARGET_2D_MULTISAMPLE_ARRAY:
+    return VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+  case NVN_TEXTURE_TARGET_CUBEMAP:
+    return use == ViewUse::Sampled ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+  case NVN_TEXTURE_TARGET_CUBEMAP_ARRAY:
+    return use == ViewUse::Sampled ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+  default:
+    return use == ViewUse::Target ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
+  }
 }
 
-VkComponentSwizzle component(std::uint8_t swizzle, const FormatInfo& format) {
-    if (format.is_depth && swizzle >= NVN_TEXTURE_SWIZZLE_R && swizzle <= NVN_TEXTURE_SWIZZLE_B) {
-        return VK_COMPONENT_SWIZZLE_R;
-    }
-    switch (swizzle) {
-    case NVN_TEXTURE_SWIZZLE_ZERO:
-        return VK_COMPONENT_SWIZZLE_ZERO;
-    case NVN_TEXTURE_SWIZZLE_ONE:
-        return VK_COMPONENT_SWIZZLE_ONE;
-    case NVN_TEXTURE_SWIZZLE_R:
-        return VK_COMPONENT_SWIZZLE_R;
-    case NVN_TEXTURE_SWIZZLE_G:
-        return VK_COMPONENT_SWIZZLE_G;
-    case NVN_TEXTURE_SWIZZLE_B:
-        return VK_COMPONENT_SWIZZLE_B;
-    default:
-        return format.opaque || format.is_depth ? VK_COMPONENT_SWIZZLE_ONE : VK_COMPONENT_SWIZZLE_A;
-    }
+VkComponentSwizzle component(std::uint8_t swizzle, const FormatInfo &format) {
+  if (format.is_depth && swizzle >= NVN_TEXTURE_SWIZZLE_R && swizzle <= NVN_TEXTURE_SWIZZLE_B) {
+    return VK_COMPONENT_SWIZZLE_R;
+  }
+  switch (swizzle) {
+  case NVN_TEXTURE_SWIZZLE_ZERO:
+    return VK_COMPONENT_SWIZZLE_ZERO;
+  case NVN_TEXTURE_SWIZZLE_ONE:
+    return VK_COMPONENT_SWIZZLE_ONE;
+  case NVN_TEXTURE_SWIZZLE_R:
+    return VK_COMPONENT_SWIZZLE_R;
+  case NVN_TEXTURE_SWIZZLE_G:
+    return VK_COMPONENT_SWIZZLE_G;
+  case NVN_TEXTURE_SWIZZLE_B:
+    return VK_COMPONENT_SWIZZLE_B;
+  default:
+    return format.opaque || format.is_depth ? VK_COMPONENT_SWIZZLE_ONE : VK_COMPONENT_SWIZZLE_A;
+  }
 }
 
 /// A storage image may not have an sRGB format: the program's shader writes the encoded values itself.
 VkFormat without_srgb(VkFormat format) {
-    switch (format) {
-    case VK_FORMAT_R8G8B8A8_SRGB:
-        return VK_FORMAT_R8G8B8A8_UNORM;
-    case VK_FORMAT_B8G8R8A8_SRGB:
-        return VK_FORMAT_B8G8R8A8_UNORM;
-    default:
-        return format;
-    }
+  switch (format) {
+  case VK_FORMAT_R8G8B8A8_SRGB:
+    return VK_FORMAT_R8G8B8A8_UNORM;
+  case VK_FORMAT_B8G8R8A8_SRGB:
+    return VK_FORMAT_B8G8R8A8_UNORM;
+  default:
+    return format;
+  }
 }
 
-VkImageMemoryBarrier2 first_layout(const Image& image, VkImageAspectFlags aspects) {
-    return {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-            .pNext = nullptr,
-            .srcStageMask = VK_PIPELINE_STAGE_2_NONE,
-            .srcAccessMask = 0,
-            .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-            .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-            .image = image.handle,
-            .subresourceRange = {.aspectMask = aspects, .baseMipLevel = 0, .levelCount = VK_REMAINING_MIP_LEVELS, .baseArrayLayer = 0, .layerCount = VK_REMAINING_ARRAY_LAYERS}};
+VkImageMemoryBarrier2 first_layout(const Image &image, VkImageAspectFlags aspects) {
+  return {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+          .pNext = nullptr,
+          .srcStageMask = VK_PIPELINE_STAGE_2_NONE,
+          .srcAccessMask = 0,
+          .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+          .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT,
+          .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+          .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+          .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+          .image = image.handle,
+          .subresourceRange = {.aspectMask = aspects,
+                               .baseMipLevel = 0,
+                               .levelCount = VK_REMAINING_MIP_LEVELS,
+                               .baseArrayLayer = 0,
+                               .layerCount = VK_REMAINING_ARRAY_LAYERS}};
 }
 
 /// The CPU can lay these texels out for the graphics card as they are.
-bool copies_plainly(const FormatInfo& format) {
-    return !format.is_depth || format.vulkan == VK_FORMAT_D16_UNORM || (format.vulkan == VK_FORMAT_D32_SFLOAT && format.block_bytes == 4);
+bool copies_plainly(const FormatInfo &format) {
+  return !format.is_depth || format.vulkan == VK_FORMAT_D16_UNORM ||
+         (format.vulkan == VK_FORMAT_D32_SFLOAT && format.block_bytes == 4);
 }
 
 } // namespace
 
-std::size_t ImageStore::TextureKeyHash::operator()(const TextureKey& key) const {
-    std::uint64_t swizzle = key.reads_stencil;
-    for (const std::uint8_t each : key.swizzle) {
-        swizzle = swizzle << 8 | each;
-    }
-    return content_hash(&key.shape, sizeof(key.shape), key.storage ^ swizzle * 0x9E3779B97F4A7C15);
+std::size_t ImageStore::TextureKeyHash::operator()(const TextureKey &key) const {
+  std::uint64_t swizzle = key.reads_stencil;
+  for (const std::uint8_t each : key.swizzle) {
+    swizzle = swizzle << 8 | each;
+  }
+  return content_hash(&key.shape, sizeof(key.shape), key.storage ^ swizzle * 0x9E3779B97F4A7C15);
 }
 
-ImageStore::ImageStore(const GpuDevice& device, GpuStream& stream, PoolStore& pools, std::function<void()> leave_rendering)
+ImageStore::ImageStore(const GpuDevice &device,
+                       GpuStream &stream,
+                       PoolStore &pools,
+                       std::function<void()> leave_rendering)
     : device_(device), stream_(stream), pools_(pools), leave_rendering_(std::move(leave_rendering)) {}
 
 ImageStore::~ImageStore() {
-    for (const auto& [storage, image] : images_) {
-        destroy(*image);
-    }
+  for (const auto &[storage, image] : images_) {
+    destroy(*image);
+  }
 }
 
-TextureInfo* ImageStore::intern(const TextureShape& shape, Swizzle swizzle, std::uint8_t reads_stencil, Pool& pool, std::uint64_t offset) {
-    const TextureKey key{.storage = pool.identity + offset, .shape = shape, .swizzle = swizzle, .reads_stencil = reads_stencil};
-    const std::lock_guard lock(textures_mutex_);
-    auto& texture = textures_[key];
-    if (texture == nullptr) {
-        texture = std::make_unique<TextureInfo>(shape, key.storage);
-        texture->swizzle = swizzle;
-        texture->reads_stencil = reads_stencil;
-        by_storage_.emplace(key.storage, texture.get());
-    }
-    texture->pool = &pool;
-    texture->offset = offset;
-    ++texture->revision;
-    return texture.get();
+TextureInfo *ImageStore::intern(
+    const TextureShape &shape, Swizzle swizzle, std::uint8_t reads_stencil, Pool &pool, std::uint64_t offset) {
+  const TextureKey key{
+      .storage = pool.identity + offset, .shape = shape, .swizzle = swizzle, .reads_stencil = reads_stencil};
+  const std::lock_guard lock(textures_mutex_);
+  auto &texture = textures_[key];
+  if (texture == nullptr) {
+    texture = std::make_unique<TextureInfo>(shape, key.storage);
+    texture->swizzle = swizzle;
+    texture->reads_stencil = reads_stencil;
+    by_storage_.emplace(key.storage, texture.get());
+  }
+  texture->pool = &pool;
+  texture->offset = offset;
+  ++texture->revision;
+  return texture.get();
 }
 
 void ImageStore::storage_changed(std::uint64_t storage, std::uint64_t size) {
-    constexpr std::uint64_t kLargestTexture = 1ULL << 30;
-    const std::lock_guard lock(textures_mutex_);
-    for (auto at = by_storage_.lower_bound(storage > kLargestTexture ? storage - kLargestTexture : 0); at != by_storage_.end() && at->first < storage + size;
-         ++at) {
-        if (at->first + at->second->layout.size() > storage) {
-            ++at->second->revision;
-        }
+  constexpr std::uint64_t kLargestTexture = 1ULL << 30;
+  const std::lock_guard lock(textures_mutex_);
+  for (auto at = by_storage_.lower_bound(storage > kLargestTexture ? storage - kLargestTexture : 0);
+       at != by_storage_.end() && at->first < storage + size;
+       ++at) {
+    if (at->first + at->second->layout.size() > storage) {
+      ++at->second->revision;
     }
+  }
 }
 
-void ImageStore::pool_gone(const Pool& pool) {
-    const std::lock_guard lock(textures_mutex_);
-    for (auto at = by_storage_.lower_bound(pool.identity); at != by_storage_.end() && at->first < pool.identity + pool.size; ++at) {
-        const Pool* expected = &pool;
-        if (at->second->pool == expected) {
-            at->second->pool = nullptr;
-        }
+void ImageStore::pool_gone(const Pool &pool) {
+  const std::lock_guard lock(textures_mutex_);
+  for (auto at = by_storage_.lower_bound(pool.identity);
+       at != by_storage_.end() && at->first < pool.identity + pool.size;
+       ++at) {
+    const Pool *expected = &pool;
+    if (at->second->pool == expected) {
+      at->second->pool = nullptr;
     }
+  }
 }
 
-VkCommandBuffer ImageStore::commands_for(const Image& image) {
-    if (image.used == stream_.ticket() && image.in_main) {
-        leave_rendering_();
-        full_barrier(stream_.commands());
-        return stream_.commands();
-    }
-    return stream_.early_commands();
+VkCommandBuffer ImageStore::commands_for(const Image &image) {
+  if (image.used == stream_.ticket() && image.in_main) {
+    leave_rendering_();
+    full_barrier(stream_.commands());
+    return stream_.commands();
+  }
+  return stream_.early_commands();
 }
 
-Image* ImageStore::find_shared(const TextureInfo& texture) const {
-    const FormatInfo& format = format_info(texture.shape.format);
-    const VkExtent3D extent = texture.shape.extent(0);
-    const auto [first, last] = images_.equal_range(texture.storage);
-    for (auto at = first; at != last; ++at) {
-        Image& image = *at->second;
-        const TextureInfo& other = *image.textures.front();
-        const FormatInfo& other_format = format_info(other.shape.format);
-        const bool same_texels = format.is_depth || other_format.is_depth
-                                     ? format.vulkan == other_format.vulkan
-                                     : format.block_bytes == other_format.block_bytes && format.block_width == other_format.block_width &&
-                                           format.block_height == other_format.block_height;
-        if (same_texels && image.extent.width == extent.width && image.extent.height == extent.height && image.extent.depth == extent.depth &&
-            image.layers == texture.shape.layers() && image.levels == std::max(texture.shape.levels, 1U) && other.shape.samples == texture.shape.samples &&
-            other.shape.linear() == texture.shape.linear() && image.volume == (texture.shape.dimensions() == 3)) {
-            return &image;
-        }
+Image *ImageStore::find_shared(const TextureInfo &texture) const {
+  const FormatInfo &format = format_info(texture.shape.format);
+  const VkExtent3D extent = texture.shape.extent(0);
+  const auto [first, last] = images_.equal_range(texture.storage);
+  for (auto at = first; at != last; ++at) {
+    Image &image = *at->second;
+    const TextureInfo &other = *image.textures.front();
+    const FormatInfo &other_format = format_info(other.shape.format);
+    const bool same_texels = format.is_depth || other_format.is_depth
+                                 ? format.vulkan == other_format.vulkan
+                                 : format.block_bytes == other_format.block_bytes &&
+                                       format.block_width == other_format.block_width &&
+                                       format.block_height == other_format.block_height;
+    if (same_texels && image.extent.width == extent.width && image.extent.height == extent.height &&
+        image.extent.depth == extent.depth && image.layers == texture.shape.layers() &&
+        image.levels == std::max(texture.shape.levels, 1U) && other.shape.samples == texture.shape.samples &&
+        other.shape.linear() == texture.shape.linear() && image.volume == (texture.shape.dimensions() == 3)) {
+      return &image;
     }
-    return nullptr;
+  }
+  return nullptr;
 }
 
-Image& ImageStore::create(TextureInfo& texture, bool as_storage) {
-    const TextureShape& shape = texture.shape;
-    const FormatInfo& format = format_info(shape.format);
-    auto owned = std::make_unique<Image>();
-    Image& image = *owned;
-    image.serial = next_serial_++;
-    image.format = format.vulkan;
-    image.extent = shape.extent(0);
-    image.levels = std::max(shape.levels, 1U);
-    image.layers = shape.layers();
-    image.samples = static_cast<VkSampleCountFlagBits>(std::max(shape.samples, 1U));
-    image.volume = shape.dimensions() == 3;
-    image.is_storage = as_storage;
-    image.storage = texture.storage;
-    image.bytes = texture.layout.size();
+Image &ImageStore::create(TextureInfo &texture, bool as_storage) {
+  const TextureShape &shape = texture.shape;
+  const FormatInfo &format = format_info(shape.format);
+  auto owned = std::make_unique<Image>();
+  Image &image = *owned;
+  image.serial = next_serial_++;
+  image.format = format.vulkan;
+  image.extent = shape.extent(0);
+  image.levels = std::max(shape.levels, 1U);
+  image.layers = shape.layers();
+  image.samples = static_cast<VkSampleCountFlagBits>(std::max(shape.samples, 1U));
+  image.volume = shape.dimensions() == 3;
+  image.is_storage = as_storage;
+  image.storage = texture.storage;
+  image.bytes = texture.layout.size();
 
-    const VkFormatFeatureFlags2 features = device_.format_properties(format.vulkan).optimalTilingFeatures;
-    VkImageUsageFlags usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    if ((features & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT) == 0) {
-        lucent::error("gpu", "the graphics card cannot read texture format {:#x}", static_cast<std::uint32_t>(shape.format));
-    }
-    if ((features & VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT) != 0) {
-        usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    }
-    if ((features & VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
-        usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-    }
-    if (as_storage) {
-        usage |= VK_IMAGE_USAGE_STORAGE_BIT;
-    }
-    VkImageCreateFlags flags = 0;
-    if (!format.is_depth && !format.has_stencil) {
-        flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
-    }
-    if (image.volume) {
-        flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
-    }
-    if (shape.dimensions() == 2 && image.layers >= 6 && image.extent.width == image.extent.height && image.samples == VK_SAMPLE_COUNT_1_BIT) {
-        flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
-    }
-    const VkImageCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-                                 .pNext = nullptr,
-                                 .flags = flags,
-                                 .imageType = shape.dimensions() == 1   ? VK_IMAGE_TYPE_1D
-                                              : shape.dimensions() == 2 ? VK_IMAGE_TYPE_2D
-                                                                        : VK_IMAGE_TYPE_3D,
-                                 .format = format.vulkan,
-                                 .extent = image.extent,
-                                 .mipLevels = image.levels,
-                                 .arrayLayers = image.layers,
-                                 .samples = image.samples,
-                                 .tiling = VK_IMAGE_TILING_OPTIMAL,
-                                 .usage = usage,
-                                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-                                 .queueFamilyIndexCount = 0,
-                                 .pQueueFamilyIndices = nullptr,
-                                 .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-    VmaAllocationCreateInfo allocation{};
-    allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-    VmaAllocationInfo placed{};
-    check(vmaCreateImage(device_.allocator(), &info, &allocation, &image.handle, &image.allocation, &placed), "create a texture");
-    image.memory_bytes = placed.size;
-    image_bytes_ += placed.size;
+  const VkFormatFeatureFlags2 features = device_.format_properties(format.vulkan).optimalTilingFeatures;
+  VkImageUsageFlags usage =
+      VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+  if ((features & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT) == 0) {
+    lucent::error(
+        "gpu", "the graphics card cannot read texture format {:#x}", static_cast<std::uint32_t>(shape.format));
+  }
+  if ((features & VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT) != 0) {
+    usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  }
+  if ((features & VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
+    usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+  }
+  if (as_storage) {
+    usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+  }
+  VkImageCreateFlags flags = 0;
+  if (!format.is_depth && !format.has_stencil) {
+    flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+  }
+  if (image.volume) {
+    flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
+  }
+  if (shape.dimensions() == 2 && image.layers >= 6 && image.extent.width == image.extent.height &&
+      image.samples == VK_SAMPLE_COUNT_1_BIT) {
+    flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+  }
+  const VkImageCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                               .pNext = nullptr,
+                               .flags = flags,
+                               .imageType = shape.dimensions() == 1   ? VK_IMAGE_TYPE_1D
+                                            : shape.dimensions() == 2 ? VK_IMAGE_TYPE_2D
+                                                                      : VK_IMAGE_TYPE_3D,
+                               .format = format.vulkan,
+                               .extent = image.extent,
+                               .mipLevels = image.levels,
+                               .arrayLayers = image.layers,
+                               .samples = image.samples,
+                               .tiling = VK_IMAGE_TILING_OPTIMAL,
+                               .usage = usage,
+                               .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                               .queueFamilyIndexCount = 0,
+                               .pQueueFamilyIndices = nullptr,
+                               .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+  VmaAllocationCreateInfo allocation{};
+  allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+  VmaAllocationInfo placed{};
+  check(vmaCreateImage(device_.allocator(), &info, &allocation, &image.handle, &image.allocation, &placed),
+        "create a texture");
+  image.memory_bytes = placed.size;
+  image_bytes_ += placed.size;
 
-    const VkImageMemoryBarrier2 barrier = first_layout(image, format.aspects());
-    const VkDependencyInfo dependency{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-                                      .pNext = nullptr,
-                                      .dependencyFlags = 0,
-                                      .memoryBarrierCount = 0,
-                                      .pMemoryBarriers = nullptr,
-                                      .bufferMemoryBarrierCount = 0,
-                                      .pBufferMemoryBarriers = nullptr,
-                                      .imageMemoryBarrierCount = 1,
-                                      .pImageMemoryBarriers = &barrier};
-    vkCmdPipelineBarrier2(stream_.early_commands(), &dependency);
-    images_.emplace(image.storage, std::move(owned));
-    return image;
+  const VkImageMemoryBarrier2 barrier = first_layout(image, format.aspects());
+  const VkDependencyInfo dependency{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                                    .pNext = nullptr,
+                                    .dependencyFlags = 0,
+                                    .memoryBarrierCount = 0,
+                                    .pMemoryBarriers = nullptr,
+                                    .bufferMemoryBarrierCount = 0,
+                                    .pBufferMemoryBarriers = nullptr,
+                                    .imageMemoryBarrierCount = 1,
+                                    .pImageMemoryBarriers = &barrier};
+  vkCmdPipelineBarrier2(stream_.early_commands(), &dependency);
+  images_.emplace(image.storage, std::move(owned));
+  return image;
 }
 
-Image& ImageStore::find_or_create(TextureInfo& texture, bool as_storage) {
-    if (texture.image == nullptr) {
-        Image* image = find_shared(texture);
-        if (image == nullptr) {
-            image = &create(texture, as_storage);
-        }
-        image->textures.push_back(&texture);
-        texture.image = image;
+Image &ImageStore::find_or_create(TextureInfo &texture, bool as_storage) {
+  if (texture.image == nullptr) {
+    Image *image = find_shared(texture);
+    if (image == nullptr) {
+      image = &create(texture, as_storage);
     }
-    if (as_storage && !texture.image->is_storage) {
-        make_storage(texture, texture.image);
-    }
-    return *texture.image;
+    image->textures.push_back(&texture);
+    texture.image = image;
+  }
+  if (as_storage && !texture.image->is_storage) {
+    make_storage(texture, texture.image);
+  }
+  return *texture.image;
 }
 
-void ImageStore::make_storage(TextureInfo& texture, Image*& image) {
-    // The same texels in an image that shaders may write.
-    Image& old = *image;
-    Image& next = create(texture, true);
-    ++generation_;
-    next.content = old.content.load();
-    next.returning = old.returning;
-    next.written = old.written;
-    next.checked = old.checked;
-    if (old.used != 0) {
-        leave_rendering_();
-        const VkCommandBuffer commands = stream_.commands();
-        full_barrier(commands);
-        std::vector<VkImageCopy> regions;
-        for (std::uint32_t level = 0; level < old.levels; ++level) {
-            const VkImageSubresourceLayers layers{.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = level, .baseArrayLayer = 0, .layerCount = old.layers};
-            regions.push_back({.srcSubresource = layers, .srcOffset = {}, .dstSubresource = layers, .dstOffset = {}, .extent = texture.shape.extent(level)});
-        }
-        vkCmdCopyImage(commands, old.handle, VK_IMAGE_LAYOUT_GENERAL, next.handle, VK_IMAGE_LAYOUT_GENERAL, static_cast<std::uint32_t>(regions.size()), regions.data());
-        full_barrier(commands);
-        stream_.note_work();
-        next.used = stream_.ticket();
-        next.in_main = true;
+void ImageStore::make_storage(TextureInfo &texture, Image *&image) {
+  // The same texels in an image that shaders may write.
+  Image &old = *image;
+  Image &next = create(texture, true);
+  ++generation_;
+  next.content = old.content.load();
+  next.returning = old.returning;
+  next.written = old.written;
+  next.checked = old.checked;
+  if (old.used != 0) {
+    leave_rendering_();
+    const VkCommandBuffer commands = stream_.commands();
+    full_barrier(commands);
+    std::vector<VkImageCopy> regions;
+    for (std::uint32_t level = 0; level < old.levels; ++level) {
+      const VkImageSubresourceLayers layers{
+          .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = level, .baseArrayLayer = 0, .layerCount = old.layers};
+      regions.push_back({.srcSubresource = layers,
+                         .srcOffset = {},
+                         .dstSubresource = layers,
+                         .dstOffset = {},
+                         .extent = texture.shape.extent(level)});
     }
-    next.textures = std::exchange(old.textures, {});
-    for (TextureInfo* each : next.textures) {
-        each->image = &next;
+    vkCmdCopyImage(commands,
+                   old.handle,
+                   VK_IMAGE_LAYOUT_GENERAL,
+                   next.handle,
+                   VK_IMAGE_LAYOUT_GENERAL,
+                   static_cast<std::uint32_t>(regions.size()),
+                   regions.data());
+    full_barrier(commands);
+    stream_.note_work();
+    next.used = stream_.ticket();
+    next.in_main = true;
+  }
+  next.textures = std::exchange(old.textures, {});
+  for (TextureInfo *each : next.textures) {
+    each->image = &next;
+  }
+  for (auto &[each, target] : to_write_back_) {
+    if (target == &old) {
+      target = &next;
     }
-    for (auto& [each, target] : to_write_back_) {
-        if (target == &old) {
-            target = &next;
-        }
-    }
+  }
 }
 
-void ImageStore::destroy(Image& image) {
-    for (const auto& [key, view] : image.views) {
-        vkDestroyImageView(device_.handle(), view, nullptr);
-    }
-    vmaDestroyImage(device_.allocator(), image.handle, image.allocation);
-    image_bytes_ -= image.memory_bytes;
+void ImageStore::destroy(Image &image) {
+  for (const auto &[key, view] : image.views) {
+    vkDestroyImageView(device_.handle(), view, nullptr);
+  }
+  vmaDestroyImage(device_.allocator(), image.handle, image.allocation);
+  image_bytes_ -= image.memory_bytes;
 }
 
-void ImageStore::clear(Image& image) {
-    const VkCommandBuffer commands = commands_for(image);
-    const FormatInfo& format = format_info(image.textures.front()->shape.format);
-    const VkImageSubresourceRange range{
-        .aspectMask = format.aspects(), .baseMipLevel = 0, .levelCount = VK_REMAINING_MIP_LEVELS, .baseArrayLayer = 0, .layerCount = VK_REMAINING_ARRAY_LAYERS};
-    if (format.is_depth || format.has_stencil) {
-        const VkClearDepthStencilValue value{.depth = 0, .stencil = 0};
-        vkCmdClearDepthStencilImage(commands, image.handle, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
-    } else {
-        const VkClearColorValue value{};
-        vkCmdClearColorImage(commands, image.handle, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
-    }
+void ImageStore::clear(Image &image) {
+  const VkCommandBuffer commands = commands_for(image);
+  const FormatInfo &format = format_info(image.textures.front()->shape.format);
+  const VkImageSubresourceRange range{.aspectMask = format.aspects(),
+                                      .baseMipLevel = 0,
+                                      .levelCount = VK_REMAINING_MIP_LEVELS,
+                                      .baseArrayLayer = 0,
+                                      .layerCount = VK_REMAINING_ARRAY_LAYERS};
+  if (format.is_depth || format.has_stencil) {
+    const VkClearDepthStencilValue value{.depth = 0, .stencil = 0};
+    vkCmdClearDepthStencilImage(commands, image.handle, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
+  } else {
+    const VkClearColorValue value{};
+    vkCmdClearColorImage(commands, image.handle, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
+  }
 }
 
-void ImageStore::upload(TextureInfo& texture, Image& image, const std::uint8_t* texels) {
-    const FormatInfo& format = format_info(texture.shape.format);
-    std::vector<VkBufferImageCopy> regions;
-    std::uint64_t total = 0;
-    const auto rows_of = [&](std::uint32_t level) {
-        const VkExtent3D extent = texture.shape.extent(level);
-        const std::size_t row = std::size_t{(extent.width + format.block_width - 1U) / format.block_width} * format.block_bytes;
-        return TextureLayout::Rows{.data = nullptr, .row_bytes = row, .slice_bytes = row * ((extent.height + format.block_height - 1U) / format.block_height)};
-    };
-    for (std::uint32_t level = 0; level < image.levels; ++level) {
-        const VkExtent3D extent = texture.shape.extent(level);
-        total = (total + 15) / 16 * 16;
-        regions.push_back({.bufferOffset = total,
-                           .bufferRowLength = 0,
-                           .bufferImageHeight = 0,
-                           .imageSubresource = {.aspectMask = format.aspects(), .mipLevel = level, .baseArrayLayer = 0, .layerCount = image.layers},
-                           .imageOffset = {},
-                           .imageExtent = extent});
-        total += rows_of(level).slice_bytes * extent.depth * image.layers;
+void ImageStore::upload(TextureInfo &texture, Image &image, const std::uint8_t *texels) {
+  const FormatInfo &format = format_info(texture.shape.format);
+  std::vector<VkBufferImageCopy> regions;
+  std::uint64_t total = 0;
+  const auto rows_of = [&](std::uint32_t level) {
+    const VkExtent3D extent = texture.shape.extent(level);
+    const std::size_t row =
+        std::size_t{(extent.width + format.block_width - 1U) / format.block_width} * format.block_bytes;
+    return TextureLayout::Rows{.data = nullptr,
+                               .row_bytes = row,
+                               .slice_bytes = row * ((extent.height + format.block_height - 1U) / format.block_height)};
+  };
+  for (std::uint32_t level = 0; level < image.levels; ++level) {
+    const VkExtent3D extent = texture.shape.extent(level);
+    total = (total + 15) / 16 * 16;
+    regions.push_back({.bufferOffset = total,
+                       .bufferRowLength = 0,
+                       .bufferImageHeight = 0,
+                       .imageSubresource = {.aspectMask = format.aspects(),
+                                            .mipLevel = level,
+                                            .baseArrayLayer = 0,
+                                            .layerCount = image.layers},
+                       .imageOffset = {},
+                       .imageExtent = extent});
+    total += rows_of(level).slice_bytes * extent.depth * image.layers;
+  }
+  const Transient staging = stream_.transient().take(total, 256);
+  for (std::uint32_t level = 0; level < image.levels; ++level) {
+    const VkExtent3D extent = texture.shape.extent(level);
+    TextureLayout::Rows rows = rows_of(level);
+    rows.data = staging.data + regions[level].bufferOffset;
+    for (std::uint32_t layer = 0; layer < image.layers; ++layer) {
+      texture.layout.read(
+          texels, level, layer, {.width = extent.width, .height = extent.height, .depth = extent.depth}, rows);
+      rows.data += rows.slice_bytes * extent.depth;
     }
-    const Transient staging = stream_.transient().take(total, 256);
-    for (std::uint32_t level = 0; level < image.levels; ++level) {
-        const VkExtent3D extent = texture.shape.extent(level);
-        TextureLayout::Rows rows = rows_of(level);
-        rows.data = staging.data + regions[level].bufferOffset;
-        for (std::uint32_t layer = 0; layer < image.layers; ++layer) {
-            texture.layout.read(texels, level, layer, {.width = extent.width, .height = extent.height, .depth = extent.depth}, rows);
-            rows.data += rows.slice_bytes * extent.depth;
-        }
-        regions[level].bufferOffset += staging.offset;
-    }
-    vkCmdCopyBufferToImage(commands_for(image), staging.buffer, image.handle, VK_IMAGE_LAYOUT_GENERAL, static_cast<std::uint32_t>(regions.size()), regions.data());
+    regions[level].bufferOffset += staging.offset;
+  }
+  vkCmdCopyBufferToImage(commands_for(image),
+                         staging.buffer,
+                         image.handle,
+                         VK_IMAGE_LAYOUT_GENERAL,
+                         static_cast<std::uint32_t>(regions.size()),
+                         regions.data());
 }
 
-void ImageStore::refresh(TextureInfo& texture, Image& image) {
-    Pool* pool = texture.pool;
-    const std::uint32_t revision = texture.revision;
-    const bool fresh = image.used == 0 && image.content == 0;
-    const bool may_change = pool != nullptr && pool->cpu_visible() && image.checked != frame_;
-    if (!fresh && texture.seen_revision == revision && !may_change) {
-        return;
+void ImageStore::refresh(TextureInfo &texture, Image &image) {
+  Pool *pool = texture.pool;
+  const std::uint32_t revision = texture.revision;
+  const bool fresh = image.used == 0 && image.content == 0;
+  const bool may_change = pool != nullptr && pool->cpu_visible() && image.checked != frame_;
+  if (!fresh && texture.seen_revision == revision && !may_change) {
+    return;
+  }
+  if (pool == nullptr || image.returning > stream_.finished()) {
+    return;
+  }
+  texture.seen_revision = revision;
+  image.checked = frame_;
+  const FormatInfo &format = format_info(texture.shape.format);
+  const std::uint64_t offset = texture.offset;
+  const std::uint64_t size = std::min(texture.layout.size(), pool->size - std::min(pool->size, offset));
+  if (size < texture.layout.size()) {
+    lucent::error("nvn", "a texture's storage runs past its memory pool");
+    return;
+  }
+  if (image.samples != VK_SAMPLE_COUNT_1_BIT || !copies_plainly(format)) {
+    if (fresh) {
+      image.content = 1;
+      clear(image);
     }
-    if (pool == nullptr || image.returning > stream_.finished()) {
-        return;
-    }
-    texture.seen_revision = revision;
-    image.checked = frame_;
-    const FormatInfo& format = format_info(texture.shape.format);
-    const std::uint64_t offset = texture.offset;
-    const std::uint64_t size = std::min(texture.layout.size(), pool->size - std::min(pool->size, offset));
-    if (size < texture.layout.size()) {
-        lucent::error("nvn", "a texture's storage runs past its memory pool");
-        return;
-    }
-    if (image.samples != VK_SAMPLE_COUNT_1_BIT || !copies_plainly(format)) {
-        if (fresh) {
-            image.content = 1;
-            clear(image);
-        }
-        return;
-    }
-    const std::uint8_t* texels = pools_.gather(*pool, offset, size, scratch_);
-    const std::uint64_t content = content_hash(texels, size) | 1;
-    if (content == image.content) {
-        return;
-    }
-    image.content = content;
-    upload(texture, image, texels);
+    return;
+  }
+  const std::uint8_t *texels = pools_.gather(*pool, offset, size, scratch_);
+  const std::uint64_t content = content_hash(texels, size) | 1;
+  if (content == image.content) {
+    return;
+  }
+  image.content = content;
+  upload(texture, image, texels);
 }
 
-Image& ImageStore::use(TextureInfo& texture, Intent intent, bool as_storage) {
-    Image& image = find_or_create(texture, as_storage);
-    refresh(texture, image);
-    image.used = stream_.ticket();
-    image.in_main = true;
-    if (intent == Intent::Write && image.written != stream_.ticket()) {
-        image.written = stream_.ticket();
-        Pool* pool = texture.pool;
-        if (pool != nullptr && pool->cpu_visible() && image.samples == VK_SAMPLE_COUNT_1_BIT && copies_plainly(format_info(texture.shape.format))) {
-            to_write_back_.emplace_back(&texture, &image);
-        }
+Image &ImageStore::use(TextureInfo &texture, Intent intent, bool as_storage) {
+  Image &image = find_or_create(texture, as_storage);
+  refresh(texture, image);
+  image.used = stream_.ticket();
+  image.in_main = true;
+  if (intent == Intent::Write && image.written != stream_.ticket()) {
+    image.written = stream_.ticket();
+    Pool *pool = texture.pool;
+    if (pool != nullptr && pool->cpu_visible() && image.samples == VK_SAMPLE_COUNT_1_BIT &&
+        copies_plainly(format_info(texture.shape.format))) {
+      to_write_back_.emplace_back(&texture, &image);
     }
-    return image;
+  }
+  return image;
 }
 
-ResolvedView ImageStore::view(TextureInfo& texture, const TextureViewRecord& view, ViewUse use) {
-    Image& image = *texture.image;
-    const auto is_set = [&view](TextureViewRecord::Set bit) { return (view.set & bit) != 0; };
-    ViewKey key{.view = view,
-                .swizzle = use != ViewUse::Sampled ? kIdentitySwizzle : is_set(TextureViewRecord::kSwizzle) ? view.swizzle : texture.swizzle,
-                .reads_stencil = is_set(TextureViewRecord::kStencilMode) ? view.reads_stencil : texture.reads_stencil,
-                .use = use,
-                .target = is_set(TextureViewRecord::kTarget) ? static_cast<NVNtextureTarget>(view.target) : texture.shape.target,
-                .format = is_set(TextureViewRecord::kFormat) ? static_cast<NVNformat>(view.format) : texture.shape.format};
-    ResolvedView result;
-    result.first_level = is_set(TextureViewRecord::kLevels) ? view.first_level : 0;
-    result.first_layer = is_set(TextureViewRecord::kLayers) ? view.first_layer : 0;
-    result.extent = texture.shape.extent(result.first_level);
-    const std::uint32_t slices = image.volume && use == ViewUse::Target ? result.extent.depth : image.layers;
-    result.layers = is_set(TextureViewRecord::kLayers) ? std::max<std::uint32_t>(view.layer_count, 1) : slices - result.first_layer;
-    for (const auto& [known, handle] : image.views) {
-        if (known == key) {
-            result.view = handle;
-            return result;
-        }
-    }
-    result.view = create_view(image, key, result);
-    image.views.emplace_back(key, result.view);
+ResolvedView ImageStore::view(TextureInfo &texture, const TextureViewRecord &view, ViewUse use) {
+  Image &image = *texture.image;
+  const auto is_set = [&view](TextureViewRecord::Set bit) {
+    return (view.set & bit) != 0;
+  };
+  ViewKey key{
+      .view = view,
+      .swizzle = use != ViewUse::Sampled               ? kIdentitySwizzle
+                 : is_set(TextureViewRecord::kSwizzle) ? view.swizzle
+                                                       : texture.swizzle,
+      .reads_stencil = is_set(TextureViewRecord::kStencilMode) ? view.reads_stencil : texture.reads_stencil,
+      .use = use,
+      .target = is_set(TextureViewRecord::kTarget) ? static_cast<NVNtextureTarget>(view.target) : texture.shape.target,
+      .format = is_set(TextureViewRecord::kFormat) ? static_cast<NVNformat>(view.format) : texture.shape.format};
+  ResolvedView result;
+  result.first_level = is_set(TextureViewRecord::kLevels) ? view.first_level : 0;
+  result.first_layer = is_set(TextureViewRecord::kLayers) ? view.first_layer : 0;
+  result.extent = texture.shape.extent(result.first_level);
+  const std::uint32_t slices =
+      image.volume && use != ViewUse::Sampled && use != ViewUse::Storage ? result.extent.depth : image.layers;
+  result.layers =
+      is_set(TextureViewRecord::kLayers) ? std::max<std::uint32_t>(view.layer_count, 1) : slices - result.first_layer;
+  if (use == ViewUse::Copy) {
     return result;
+  }
+  for (const auto &[known, handle] : image.views) {
+    if (known == key) {
+      result.view = handle;
+      return result;
+    }
+  }
+  result.view = create_view(image, key, result);
+  image.views.emplace_back(key, result.view);
+  return result;
 }
 
-VkImageView ImageStore::create_view(const Image& image, const ViewKey& key, const ResolvedView& range) const {
-    const FormatInfo& format = format_info(key.format);
-    VkImageAspectFlags aspects = format.aspects();
-    if (key.use == ViewUse::Sampled && format.is_depth && format.has_stencil) {
-        aspects = key.reads_stencil != 0 ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
-    }
-    VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT;
-    if (key.use == ViewUse::Storage) {
-        usage = VK_IMAGE_USAGE_STORAGE_BIT;
-    } else if (key.use == ViewUse::Target) {
-        usage = format.is_depth || format.has_stencil ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    }
-    const VkImageViewUsageCreateInfo usage_info{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .pNext = nullptr, .usage = usage};
-    const VkImageViewType type = view_type(key.target, key.use);
-    std::uint32_t layers = range.layers;
-    if (type == VK_IMAGE_VIEW_TYPE_1D || type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_3D) {
-        layers = 1;
-    } else if (type == VK_IMAGE_VIEW_TYPE_CUBE) {
-        layers = 6;
-    }
-    const bool one_level = key.use != ViewUse::Sampled;
-    const std::uint32_t levels = one_level                                             ? 1
-                                 : (key.view.set & TextureViewRecord::kLevels) != 0 ? std::max<std::uint32_t>(key.view.level_count, 1)
-                                                                                    : image.levels - range.first_level;
-    const VkImageViewCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-                                     .pNext = &usage_info,
-                                     .flags = 0,
-                                     .image = image.handle,
-                                     .viewType = type,
-                                     .format = key.use == ViewUse::Storage ? without_srgb(format.vulkan) : format.vulkan,
-                                     .components = {.r = component(key.swizzle[0], format),
-                                                    .g = component(key.swizzle[1], format),
-                                                    .b = component(key.swizzle[2], format),
-                                                    .a = component(key.swizzle[3], format)},
-                                     .subresourceRange = {.aspectMask = aspects,
-                                                          .baseMipLevel = range.first_level,
-                                                          .levelCount = std::min(levels, image.levels - range.first_level),
-                                                          .baseArrayLayer = image.volume && type == VK_IMAGE_VIEW_TYPE_3D ? 0 : range.first_layer,
-                                                          .layerCount = layers}};
-    VkImageViewCreateInfo plain = info;
-    if (key.use != ViewUse::Sampled) {
-        plain.components = {};
-    }
-    VkImageView view = VK_NULL_HANDLE;
-    check(vkCreateImageView(device_.handle(), &plain, nullptr, &view), "create a view of a texture");
-    return view;
+VkImageView ImageStore::create_view(const Image &image, const ViewKey &key, const ResolvedView &range) const {
+  const FormatInfo &format = format_info(key.format);
+  VkImageAspectFlags aspects = format.aspects();
+  if (key.use == ViewUse::Sampled && format.is_depth && format.has_stencil) {
+    aspects = key.reads_stencil != 0 ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+  }
+  VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+  if (key.use == ViewUse::Storage) {
+    usage = VK_IMAGE_USAGE_STORAGE_BIT;
+  } else if (key.use == ViewUse::Target) {
+    usage = format.is_depth || format.has_stencil ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                                                  : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+  }
+  const VkImageViewUsageCreateInfo usage_info{
+      .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .pNext = nullptr, .usage = usage};
+  const VkImageViewType type = view_type(key.target, key.use);
+  std::uint32_t layers = range.layers;
+  if (type == VK_IMAGE_VIEW_TYPE_1D || type == VK_IMAGE_VIEW_TYPE_2D || type == VK_IMAGE_VIEW_TYPE_3D) {
+    layers = 1;
+  } else if (type == VK_IMAGE_VIEW_TYPE_CUBE) {
+    layers = 6;
+  }
+  const bool one_level = key.use != ViewUse::Sampled;
+  const std::uint32_t levels = one_level ? 1
+                               : (key.view.set & TextureViewRecord::kLevels) != 0
+                                   ? std::max<std::uint32_t>(key.view.level_count, 1)
+                                   : image.levels - range.first_level;
+  const VkImageViewCreateInfo info{
+      .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+      .pNext = &usage_info,
+      .flags = 0,
+      .image = image.handle,
+      .viewType = type,
+      .format = key.use == ViewUse::Storage ? without_srgb(format.vulkan) : format.vulkan,
+      .components = {.r = component(key.swizzle[0], format),
+                     .g = component(key.swizzle[1], format),
+                     .b = component(key.swizzle[2], format),
+                     .a = component(key.swizzle[3], format)},
+      .subresourceRange = {.aspectMask = aspects,
+                           .baseMipLevel = range.first_level,
+                           .levelCount = std::min(levels, image.levels - range.first_level),
+                           .baseArrayLayer = image.volume && type == VK_IMAGE_VIEW_TYPE_3D ? 0 : range.first_layer,
+                           .layerCount = layers}};
+  VkImageViewCreateInfo plain = info;
+  if (key.use != ViewUse::Sampled) {
+    plain.components = {};
+  }
+  VkImageView view = VK_NULL_HANDLE;
+  check(vkCreateImageView(device_.handle(), &plain, nullptr, &view), "create a view of a texture");
+  return view;
 }
 
-void ImageStore::write_back(TextureInfo& texture, Image& image) {
-    Pool* pool = texture.pool;
-    if (pool == nullptr) {
-        return;
+void ImageStore::write_back(TextureInfo &texture, Image &image) {
+  Pool *pool = texture.pool;
+  if (pool == nullptr) {
+    return;
+  }
+  const FormatInfo &format = format_info(texture.shape.format);
+  const VkExtent3D extent = image.extent;
+  const std::size_t row =
+      std::size_t{(extent.width + format.block_width - 1U) / format.block_width} * format.block_bytes;
+  const std::size_t slice = row * ((extent.height + format.block_height - 1U) / format.block_height);
+  // Only the first level: programs read back what they drew, not a whole chain.
+  const Transient copy = stream_.readback().take(slice * extent.depth * image.layers, 256);
+  const VkBufferImageCopy region{.bufferOffset = copy.offset,
+                                 .bufferRowLength = 0,
+                                 .bufferImageHeight = 0,
+                                 .imageSubresource = {.aspectMask = format.aspects(),
+                                                      .mipLevel = 0,
+                                                      .baseArrayLayer = 0,
+                                                      .layerCount = image.layers},
+                                 .imageOffset = {},
+                                 .imageExtent = extent};
+  vkCmdCopyImageToBuffer(stream_.commands(), image.handle, VK_IMAGE_LAYOUT_GENERAL, copy.buffer, 1, &region);
+  image.returning = stream_.ticket();
+  stream_.on_finished([&texture, &image, memory = pool->memory + texture.offset, data = copy.data, row, slice, extent] {
+    TextureLayout::Rows rows{.data = data, .row_bytes = row, .slice_bytes = slice};
+    for (std::uint32_t layer = 0; layer < image.layers; ++layer) {
+      texture.layout.write(
+          memory, 0, layer, {.width = extent.width, .height = extent.height, .depth = extent.depth}, rows);
+      rows.data += slice * extent.depth;
     }
-    const FormatInfo& format = format_info(texture.shape.format);
-    const VkExtent3D extent = image.extent;
-    const std::size_t row = std::size_t{(extent.width + format.block_width - 1U) / format.block_width} * format.block_bytes;
-    const std::size_t slice = row * ((extent.height + format.block_height - 1U) / format.block_height);
-    // Only the first level: programs read back what they drew, not a whole chain.
-    const Transient copy = stream_.readback().take(slice * extent.depth * image.layers, 256);
-    const VkBufferImageCopy region{.bufferOffset = copy.offset,
-                                   .bufferRowLength = 0,
-                                   .bufferImageHeight = 0,
-                                   .imageSubresource = {.aspectMask = format.aspects(), .mipLevel = 0, .baseArrayLayer = 0, .layerCount = image.layers},
-                                   .imageOffset = {},
-                                   .imageExtent = extent};
-    vkCmdCopyImageToBuffer(stream_.commands(), image.handle, VK_IMAGE_LAYOUT_GENERAL, copy.buffer, 1, &region);
-    image.returning = stream_.ticket();
-    stream_.on_finished([&texture, &image, memory = pool->memory + texture.offset, data = copy.data, row, slice, extent] {
-        TextureLayout::Rows rows{.data = data, .row_bytes = row, .slice_bytes = slice};
-        for (std::uint32_t layer = 0; layer < image.layers; ++layer) {
-            texture.layout.write(memory, 0, layer, {.width = extent.width, .height = extent.height, .depth = extent.depth}, rows);
-            rows.data += slice * extent.depth;
-        }
-        image.content = content_hash(memory, texture.layout.size()) | 1;
-    });
+    image.content = content_hash(memory, texture.layout.size()) | 1;
+  });
 }
 
 void ImageStore::finish_batch() {
-    if (!to_write_back_.empty()) {
-        leave_rendering_();
-        full_barrier(stream_.commands());
-        for (const auto& [texture, image] : to_write_back_) {
-            write_back(*texture, *image);
-        }
-        to_write_back_.clear();
+  if (!to_write_back_.empty()) {
+    leave_rendering_();
+    full_barrier(stream_.commands());
+    for (const auto &[texture, image] : to_write_back_) {
+      write_back(*texture, *image);
     }
+    to_write_back_.clear();
+  }
 }
 
 void ImageStore::next_frame() {
-    ++frame_;
-    const std::uint64_t finished = stream_.finished();
-    for (auto at = images_.begin(); at != images_.end();) {
-        Image& image = *at->second;
-        const bool gone = std::ranges::all_of(image.textures, [](const TextureInfo* texture) { return texture->pool.load() == nullptr; });
-        const std::uint64_t idle = image.textures.empty() ? 0 : kIdleBatches;
-        if (gone && image.used + idle < stream_.ticket() && std::max(image.used, image.returning) <= finished) {
-            for (TextureInfo* texture : image.textures) {
-                texture->image = nullptr;
-            }
-            destroy(image);
-            at = images_.erase(at);
-        } else {
-            ++at;
-        }
+  ++frame_;
+  const std::uint64_t finished = stream_.finished();
+  for (auto at = images_.begin(); at != images_.end();) {
+    Image &image = *at->second;
+    const bool gone = std::ranges::all_of(image.textures, [](const TextureInfo *texture) {
+      return texture->pool.load() == nullptr;
+    });
+    const std::uint64_t idle = image.textures.empty() ? 0 : kIdleBatches;
+    if (gone && image.used + idle < stream_.ticket() && std::max(image.used, image.returning) <= finished) {
+      for (TextureInfo *texture : image.textures) {
+        texture->image = nullptr;
+      }
+      destroy(image);
+      at = images_.erase(at);
+    } else {
+      ++at;
     }
+  }
 }
 
 } // namespace switchport::nvn

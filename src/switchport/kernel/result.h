@@ -6,16 +6,16 @@ namespace switchport {
 
 /// A Horizon result code: module in the low 9 bits, description above. Zero is success.
 struct Result {
-    std::uint32_t value = 0;
+  std::uint32_t value = 0;
 
-    constexpr Result() = default;
-    constexpr explicit Result(std::uint32_t raw) : value(raw) {}
-    constexpr Result(std::uint32_t module, std::uint32_t description) : value(module | description << 9U) {}
+  constexpr Result() = default;
+  constexpr explicit Result(std::uint32_t raw) : value(raw) {}
+  constexpr Result(std::uint32_t module, std::uint32_t description) : value(module | description << 9U) {}
 
-    [[nodiscard]] constexpr bool ok() const {
-        return value == 0;
-    }
-    constexpr bool operator==(const Result&) const = default;
+  [[nodiscard]] constexpr bool ok() const {
+    return value == 0;
+  }
+  constexpr bool operator==(const Result &) const = default;
 };
 
 inline constexpr Result kSuccess{};
