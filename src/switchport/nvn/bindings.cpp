@@ -457,34 +457,38 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
   if (is_buffer) {
     Pool *pool = what.pool;
     const VkDeviceAddress address = pool == nullptr ? 0 : pools_.address(*pool) + what.offset;
-    trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(*texture))),
-                 resource,
-                 address,
-                 clamp(address, what.layout.size()));
+    if (trace_.on()) {
+      trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(*texture))),
+                   resource,
+                   address,
+                   clamp(address, what.layout.size()));
+    }
     write_buffer(
         set, resource.binding, address, clamp(address, what.layout.size()), format_info(format_of(*texture)).vulkan);
     return;
   }
   const SamplerInfo *sampler = this->sampler(handle);
-  trace_.line("    texture {:#x} {}x{} format {:#x}, swizzle {}{}{}{}, view {}, sampler {}",
-              what.storage,
-              what.shape.width,
-              what.shape.height,
-              static_cast<std::uint32_t>(what.shape.format),
-              what.swizzle[0],
-              what.swizzle[1],
-              what.swizzle[2],
-              what.swizzle[3],
-              static_cast<std::uint32_t>(texture->view.set),
-              sampler == nullptr ? std::string("missing")
-                                 : std::format("min {} mag {} levels {}..{} anisotropy {} compare {}/{}",
-                                               static_cast<int>(sampler->state.min_filter),
-                                               static_cast<int>(sampler->state.mag_filter),
-                                               sampler->state.min_lod,
-                                               sampler->state.max_lod,
-                                               sampler->state.anisotropy,
-                                               static_cast<int>(sampler->state.compare_mode),
-                                               static_cast<int>(sampler->state.compare_function)));
+  if (trace_.on()) {
+    trace_.line("    texture {:#x} {}x{} format {:#x}, swizzle {}{}{}{}, view {}, sampler {}",
+                what.storage,
+                what.shape.width,
+                what.shape.height,
+                static_cast<std::uint32_t>(what.shape.format),
+                what.swizzle[0],
+                what.swizzle[1],
+                what.swizzle[2],
+                what.swizzle[3],
+                static_cast<std::uint32_t>(texture->view.set),
+                sampler == nullptr ? std::string("missing")
+                                   : std::format("min {} mag {} levels {}..{} anisotropy {} compare {}/{}",
+                                                 static_cast<int>(sampler->state.min_filter),
+                                                 static_cast<int>(sampler->state.mag_filter),
+                                                 sampler->state.min_lod,
+                                                 sampler->state.max_lod,
+                                                 sampler->state.anisotropy,
+                                                 static_cast<int>(sampler->state.compare_mode),
+                                                 static_cast<int>(sampler->state.compare_function)));
+  }
   const Image &image = images_.use(what, ImageStore::Intent::Read);
   CachedDescriptor &cached = cache_[handle];
   const std::uint32_t bytes = layout_.descriptor_bytes(resource.binding);
@@ -517,10 +521,12 @@ void Bindings::describe_image(const Stage &stage, const ShaderResource &resource
   if (is_buffer) {
     Pool *pool = what.pool;
     const VkDeviceAddress address = pool == nullptr ? 0 : pools_.address(*pool) + what.offset;
-    trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(*texture))),
-                 resource,
-                 address,
-                 clamp(address, what.layout.size()));
+    if (trace_.on()) {
+      trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(*texture))),
+                   resource,
+                   address,
+                   clamp(address, what.layout.size()));
+    }
     write_buffer(
         set, resource.binding, address, clamp(address, what.layout.size()), format_info(format_of(*texture)).vulkan);
     return;

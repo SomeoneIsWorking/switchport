@@ -8,7 +8,7 @@ Comparison baseline: the console's own system software and graphics driver, as a
 |---|---|---|---|---|---|
 | S001 | Packages read in place: base, update, add-ons | verified | none | G001 | `packagetool list` on Sparks of Hope: program, update and seven add-ons |
 | S002 | ARM64 code runs through the recompiler | partial | none | G001 | Sparks of Hope's start-up code runs; no other title, no code replaced while running |
-| S003 | A game starts: modules, threads, services | partial | S002 | G001 | Sparks of Hope plays through its opening and first planet's start; no other title tried |
+| S003 | A game starts: modules, threads, services | partial | S002 | G001 | Sparks of Hope plays through its opening and first planet's start, there with threads on all four cores; no other title tried |
 | S004 | NVN draws on Vulkan | partial | S003 | G001 | Sparks of Hope shows its start-up films, title screen and main menu, Peach's Castle and Beacon Beach, the story scene aboard the ship and a battle; what is missing is listed in nvn.md |
 | S005 | Sound | partial | S003 | G001 | Sparks of Hope: audout:u to a real device without gaps, and Opus; the renderer's own voices are unproven |
 | S006 | Controllers and keyboard | partial | S003 | G001 | Sparks of Hope played with the keyboard; a controller is not tried yet |

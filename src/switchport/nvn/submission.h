@@ -1,5 +1,7 @@
 #pragma once
 
+#include "switchport/timeline/timeline.h"
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -37,7 +39,7 @@ private:
 /// The renderer's thread: runs what the program's queue was given, in order.
 class RenderThread {
 public:
-  RenderThread();
+  explicit RenderThread(Timeline &timeline);
   ~RenderThread();
   RenderThread(const RenderThread &) = delete;
   RenderThread &operator=(const RenderThread &) = delete;
@@ -53,7 +55,13 @@ private:
 
   std::mutex mutex_;
   std::condition_variable posted_;
-  std::deque<std::function<void()>> jobs_;
+  struct Job {
+    std::function<void()> run;
+    std::uint64_t posted = 0;
+  };
+
+  Timeline &timeline_;
+  std::deque<Job> jobs_;
   bool stopping_ = false;
   std::thread thread_;
 };

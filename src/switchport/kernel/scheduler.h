@@ -1,6 +1,7 @@
 #pragma once
 
 #include "switchport/kernel/objects.h"
+#include "switchport/timeline/timeline.h"
 
 #include <array>
 #include <condition_variable>
@@ -33,7 +34,7 @@ public:
   using RunThread = std::function<void(std::size_t core, Thread &thread)>;
   using StopCore = std::function<void(std::size_t core)>;
 
-  Scheduler(RunThread run_thread, StopCore stop_core);
+  Scheduler(RunThread run_thread, StopCore stop_core, Timeline &timeline);
   ~Scheduler();
   Scheduler(const Scheduler &) = delete;
   Scheduler &operator=(const Scheduler &) = delete;
@@ -98,6 +99,7 @@ private:
 
   RunThread run_thread_;
   StopCore stop_core_;
+  Timeline &timeline_;
 
   mutable std::mutex mutex_;
   std::vector<std::shared_ptr<Thread>> threads_;

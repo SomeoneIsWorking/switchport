@@ -38,8 +38,8 @@ constexpr std::array kGraphicsStages = {VK_SHADER_STAGE_VERTEX_BIT,
 
 } // namespace
 
-Renderer::Renderer(const GpuDevice &device)
-    : device_(device), layout_(device), pools_(device), stream_(device), pass_(stream_, images_),
+Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
+    : device_(device), layout_(device), pools_(device), stream_(device, timeline), pass_(stream_, images_),
       images_(device,
               stream_,
               pools_,

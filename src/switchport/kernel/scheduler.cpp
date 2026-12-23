@@ -14,8 +14,8 @@ namespace {
 inline constexpr std::uint32_t kMutexHasWaiters = 0x40000000;
 inline constexpr std::size_t kWorkerCount = 4;
 inline constexpr auto kTimeSlice = std::chrono::milliseconds(10);
-/// Horizon shares a core in turns only between threads of these priorities.
-inline constexpr std::array<int, kCoreCount> kTimeSlicePriority = {59, 59, 59, 63};
+/// Horizon shares a program's cores in turns only between threads of this priority.
+inline constexpr int kTimeSlicePriority = 59;
 
 std::uint32_t &guest_word(std::uint64_t address) {
   return *reinterpret_cast<std::uint32_t *>(address); // NOLINT(performance-no-int-to-ptr)
@@ -37,8 +37,8 @@ std::uint64_t now_nanoseconds() {
 
 } // namespace
 
-Scheduler::Scheduler(RunThread run_thread, StopCore stop_core)
-    : run_thread_(std::move(run_thread)), stop_core_(std::move(stop_core)) {}
+Scheduler::Scheduler(RunThread run_thread, StopCore stop_core, Timeline &timeline)
+    : run_thread_(std::move(run_thread)), stop_core_(std::move(stop_core)), timeline_(timeline) {}
 
 Scheduler::~Scheduler() {
   shut_down();
@@ -95,11 +95,19 @@ void Scheduler::core_loop(std::size_t core) {
     thread->on_core = true;
     thread->core = static_cast<int>(core);
     running_[core] = thread;
+    const std::uint64_t ready = thread->ready_order;
     const std::uint64_t started = cpu::system_tick();
     lock.unlock();
     run_thread_(core, *thread);
     lock.lock();
-    thread->run_ticks += cpu::system_tick() - started;
+    const std::uint64_t ended = cpu::system_tick();
+    thread->run_ticks += ended - started;
+    timeline_.add({.ready = ready,
+                   .begin = started,
+                   .end = ended,
+                   .id = static_cast<std::uint32_t>(thread->id),
+                   .track = static_cast<std::uint8_t>(core),
+                   .reason = static_cast<std::uint8_t>(thread->wait)});
     running_[core] = nullptr;
     thread->on_core = false;
     if (thread->state == ThreadState::Running) {
@@ -262,7 +270,7 @@ void Scheduler::timer_loop() {
       next_slice = std::chrono::steady_clock::now() + kTimeSlice;
       for (std::size_t core = 0; core < kCoreCount; ++core) {
         const Thread *running = running_[core];
-        if (running != nullptr && running->priority == kTimeSlicePriority[core] &&
+        if (running != nullptr && running->priority == kTimeSlicePriority &&
             !ready_[static_cast<std::size_t>(running->priority)].empty()) {
           stop_core_(core);
         }

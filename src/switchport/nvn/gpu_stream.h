@@ -1,6 +1,7 @@
 #pragma once
 
 #include "switchport/nvn/gpu_device.h"
+#include "switchport/timeline/timeline.h"
 
 #include <atomic>
 #include <chrono>
@@ -56,7 +57,7 @@ struct PresentSync {
 /// one thread except the questions about finished tickets.
 class GpuStream {
 public:
-  explicit GpuStream(const GpuDevice &device);
+  GpuStream(const GpuDevice &device, Timeline &timeline);
   ~GpuStream();
   GpuStream(const GpuStream &) = delete;
   GpuStream &operator=(const GpuStream &) = delete;
@@ -113,6 +114,8 @@ private:
     bool early_begun = false;
     bool has_work = false;
     std::uint64_t ticket = 0;
+    std::uint64_t begun = 0;
+    std::uint64_t sent = 0;
     std::vector<std::function<void()>> actions;
     std::vector<GpuBuffer> transient;
     std::vector<GpuBuffer> descriptors;
@@ -125,6 +128,7 @@ private:
   void finish(Batch &batch);
 
   const GpuDevice &device_;
+  Timeline &log_;
   TransientArena transient_;
   TransientArena descriptors_;
   TransientArena readback_;

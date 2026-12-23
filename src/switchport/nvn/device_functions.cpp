@@ -171,6 +171,9 @@ public:
 
   void present(WindowRecord &window, int index) {
     TextureInfo *texture = record<TextureRecord>(window.setup.textures.at(static_cast<std::size_t>(index)))->texture;
+    const std::uint64_t now = cpu::system_tick();
+    c_.process.timeline().add(
+        {.ready = now, .begin = now, .end = now, .id = static_cast<std::uint32_t>(index), .track = Timeline::Present});
     c_.presenter.schedule(static_cast<std::uint32_t>(index),
                           static_cast<std::uint32_t>(std::max(window.setup.present_interval, 0)));
     c_.thread.post([this, texture, upper_left = window.upper_left] {

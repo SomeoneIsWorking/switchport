@@ -41,7 +41,8 @@ Process::Process(ProcessOptions options, ConnectPort connect_port)
                                                                      },
                                                                      [this](std::size_t core) {
                                                                        cores_[core]->stop();
-                                                                     }) {
+                                                                     },
+                                                                     timeline_) {
   const memory::Range &code = memory_.code();
   cpu::CoreEvents &events = *this;
   for (std::size_t index = 0; index < kCoreCount; ++index) {
@@ -49,6 +50,7 @@ Process::Process(ProcessOptions options, ConnectPort connect_port)
   }
   next_stub_ = code.end() - kStubBytes;
   memory_.commit(next_stub_, kStubBytes, memory::Kind::Shared, memory::kRead | memory::kWrite);
+  last_data_page_ = next_stub_;
   exception_context_ = memory_.thread_local_storage().base;
   memory_.commit(exception_context_, memory::kPageSize, memory::Kind::ThreadLocal, memory::kRead | memory::kWrite);
   next_tls_ = exception_context_ + memory::kPageSize;
@@ -79,6 +81,12 @@ void Process::write_code(std::uint64_t address, std::span<const std::uint32_t> c
   memory_.protect(page, memory::kPageSize * 2, memory::kRead | memory::kWrite);
   std::memcpy(reinterpret_cast<void *>(address), code.data(), code.size_bytes()); // NOLINT(performance-no-int-to-ptr)
   memory_.protect(page, memory::kPageSize * 2, permission);
+}
+
+std::uint64_t Process::add_data_page() {
+  last_data_page_ -= memory::kPageSize;
+  memory_.commit(last_data_page_, memory::kPageSize, memory::Kind::Shared, memory::kRead | memory::kWrite);
+  return last_data_page_;
 }
 
 void Process::write_stub(std::uint64_t address, std::uint32_t index) {
@@ -327,6 +335,7 @@ void Process::report_fault(cpu::Core &core, std::string_view what) {
                 core.sp(),
                 call_chain(core.pc(), core.x(30), core.x(29)),
                 describe());
+  faulted_ = true;
   core.stop();
   stop();
 }

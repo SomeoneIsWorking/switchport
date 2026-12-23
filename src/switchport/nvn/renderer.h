@@ -15,7 +15,7 @@ namespace switchport::nvn {
 /// Carries out recordings on the graphics card. One thread uses it.
 class Renderer {
 public:
-  explicit Renderer(const GpuDevice &device);
+  Renderer(const GpuDevice &device, Timeline &timeline);
   ~Renderer();
   Renderer(const Renderer &) = delete;
   Renderer &operator=(const Renderer &) = delete;

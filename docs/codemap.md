@@ -14,6 +14,7 @@ Dependencies point down this list: a module uses only those below it.
 | `src/switchport/kernel` | Threads, scheduling, handles, supervisor calls | `kernel/process.h` |
 | `src/switchport/loader` | Game packages, program modules and metadata | `loader/game_packages.h` |
 | `src/switchport/cpu` | Translated ARM64 execution (dynarmic) | `cpu/core.h` |
+| `src/switchport/timeline` | What the cores, the renderer and the graphics card did in the last seconds | `timeline/timeline.h` |
 | `src/switchport/memory` | The guest address space, at the same addresses in the host | `memory/address_space.h` |
 | `managed/packages` | Native library over LibHac | `PackageExports.cs` |
 | `managed/shaders` | Native library over the shader translator | `ShaderExports.cs` |

@@ -1,5 +1,7 @@
 #include "switchport/nvn/gpu_stream.h"
 
+#include "switchport/cpu/core.h"
+
 #include <lucent/log.h>
 
 #include <algorithm>
@@ -89,8 +91,8 @@ void TransientArena::reuse(std::vector<GpuBuffer> chunks) {
   }
 }
 
-GpuStream::GpuStream(const GpuDevice &device)
-    : device_(device), transient_(device, kTransientUsage, kTransientChunk),
+GpuStream::GpuStream(const GpuDevice &device, Timeline &timeline)
+    : device_(device), log_(timeline), transient_(device, kTransientUsage, kTransientChunk),
       descriptors_(device, kDescriptorUsage, kDescriptorChunk),
       readback_(device, VK_BUFFER_USAGE_TRANSFER_DST_BIT, kReadbackChunk, GpuBuffer::Access::Readback),
       scratch_(device,
@@ -150,6 +152,7 @@ void GpuStream::begin_batch() {
     batch_->early = buffers[1];
   }
   batch_->ticket = ++ticket_;
+  batch_->begun = cpu::system_tick();
   begin(batch_->main);
 }
 
@@ -200,6 +203,7 @@ void GpuStream::submit(const PresentSync &present) {
                            .pCommandBufferInfos = buffers.data(),
                            .signalSemaphoreInfoCount = present.signal != VK_NULL_HANDLE ? 2U : 1U,
                            .pSignalSemaphoreInfos = signals.data()};
+  batch_->sent = cpu::system_tick();
   check(vkQueueSubmit2(device_.queue(), 1, &info, VK_NULL_HANDLE), "send work to the graphics card");
   batch_->transient = transient_.finish();
   batch_->descriptors = descriptors_.finish();
@@ -252,6 +256,11 @@ void GpuStream::watch() {
       lucent::error("gpu", "the graphics card stopped answering in batch {}", batch->ticket);
     }
     const std::uint64_t ticket = batch->ticket;
+    log_.add({.ready = batch->begun,
+              .begin = batch->sent,
+              .end = cpu::system_tick(),
+              .id = static_cast<std::uint32_t>(ticket),
+              .track = Timeline::GraphicsCard});
     if (result == VK_SUCCESS) {
       finish(*batch);
     }

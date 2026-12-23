@@ -33,7 +33,7 @@ public:
         const host::PictureSurface *surface,
         const std::filesystem::path &shader_folder)
       : device(surface == nullptr ? std::span<const char *const>(kNoWindowExtensions) : surface->instance_extensions()),
-        presenter(device, renderer, surface) {
+        renderer(device, process.timeline()), presenter(device, renderer, surface), thread(process.timeline()) {
     renderer.shaders().write_to(shader_folder);
     Functions functions;
     const DriverContext context{.process = process,
@@ -76,7 +76,7 @@ public:
   /// The swapchain extension of the device asks for it, window or not.
   static constexpr std::array<const char *, 1> kNoWindowExtensions = {VK_KHR_SURFACE_EXTENSION_NAME};
   GpuDevice device;
-  Renderer renderer{device};
+  Renderer renderer;
   SamplerStore samplers{device};
   RecordingStore recordings;
   FenceLine fences;

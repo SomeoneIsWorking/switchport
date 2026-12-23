@@ -71,7 +71,8 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
                                                                .system_resource_size = metadata.system_resource_size,
                                                                .main_priority = metadata.main_priority,
                                                                .main_core = metadata.main_core,
-                                                               .main_stack_size = metadata.main_stack_size},
+                                                               .main_stack_size = metadata.main_stack_size,
+                                                               .core_mask = (std::uint64_t{1} << options.cores) - 1},
                                         [this](std::string_view port) {
                                           return system_->connect(port);
                                         });

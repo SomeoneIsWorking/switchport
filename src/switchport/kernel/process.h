@@ -59,11 +59,19 @@ public:
   [[nodiscard]] Scheduler &scheduler() {
     return scheduler_;
   }
+  [[nodiscard]] Timeline &timeline() {
+    return timeline_;
+  }
 
   /// Makes a host function callable from guest code; returns its guest address.
   std::uint64_t expose(std::string name, HostFunction function);
   /// Replaces the guest function at `address` with a host function.
   void replace(std::uint64_t address, std::string name, HostFunction function);
+
+  /// Changes instructions of the program, before it starts.
+  void write_code(std::uint64_t address, std::span<const std::uint32_t> code);
+  /// A zeroed page that the program's code can address relative to itself.
+  std::uint64_t add_data_page();
 
   /// Logs the arguments each time the program reaches `address`, for maintainers. The instruction there must not be
   /// relative to its own address.
@@ -89,6 +97,10 @@ public:
   /// True once the program ended; false when the time ran out first.
   bool wait(std::chrono::milliseconds timeout);
   void stop();
+  /// Whether the program ended by a fault of its own; the log has the details.
+  [[nodiscard]] bool faulted() const {
+    return faulted_;
+  }
   [[nodiscard]] bool stopping() const {
     return stopping_;
   }
@@ -122,7 +134,6 @@ private:
   /// The printable text at an address; empty when there is none worth showing.
   [[nodiscard]] std::string read_text(std::uint64_t address) const;
   std::uint64_t take_stub();
-  void write_code(std::uint64_t address, std::span<const std::uint32_t> code);
   void write_stub(std::uint64_t address, std::uint32_t index);
   void run_thread(std::size_t core, Thread &thread);
 
@@ -139,16 +150,19 @@ private:
   cpu::Exclusives exclusives_{kCoreCount};
   std::array<std::unique_ptr<cpu::Core>, kCoreCount> cores_;
   std::array<Thread *, kCoreCount> current_{};
+  Timeline timeline_;
   Scheduler scheduler_;
   mutable std::mutex handles_mutex_;
   HandleTable handles_;
   std::vector<Module> modules_;
   std::vector<HostEntry> host_functions_;
   std::uint64_t next_stub_ = 0;
+  std::uint64_t last_data_page_ = 0;
   std::uint64_t exception_context_ = 0;
   std::uint64_t next_tls_ = 0;
   std::mutex threads_mutex_;
   std::atomic<bool> stopping_{false};
+  std::atomic<bool> faulted_ = false;
   std::mutex end_mutex_;
   std::condition_variable ended_;
 };
