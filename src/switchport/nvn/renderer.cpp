@@ -47,7 +47,7 @@ Renderer::Renderer(const GpuDevice &device)
                 pass_.leave();
               }),
       shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_, trace_),
-      transfers_(stream_, pools_, images_) {}
+      transfers_(stream_, pools_, images_), probe_(stream_, images_) {}
 
 Renderer::~Renderer() {
   device_.wait_idle();
@@ -248,6 +248,15 @@ void Renderer::trace_program(std::size_t first, std::size_t count) {
   }
 }
 
+void Renderer::probe_program(std::size_t first, std::size_t count) {
+  for (std::size_t stage = first; stage < first + count; ++stage) {
+    if (program_.at(stage) != nullptr && probe_.wanted_before(program_.at(stage)->hash)) {
+      open_commands();
+      probe_.record();
+    }
+  }
+}
+
 void Renderer::bind(const BindProgram &command) {
   for (std::size_t stage = 0; stage < kStages; ++stage) {
     if ((command.stages >> stage & 1) != 0) {
@@ -440,6 +449,7 @@ void Renderer::draw(const Draw &command) {
                 words(pools_, indices, 6));
   }
   trace_program(0, kGraphicsStages.size());
+  probe_program(0, kGraphicsStages.size());
   if (command.count == 0 || command.instances == 0 || !prepare_draw(command.primitive)) {
     trace_.line("  skipped");
     return;
@@ -496,6 +506,7 @@ void Renderer::dispatch(const Dispatch &command) {
   }
   trace_.line("dispatch {}x{}x{}", command.groups[0], command.groups[1], command.groups[2]);
   trace_program(NVN_SHADER_STAGE_COMPUTE, 1);
+  probe_program(NVN_SHADER_STAGE_COMPUTE, 1);
   // Results of one dispatch are in place for the next: the console's games rely on it without asking.
   open_commands();
   const Bindings::Set set = [&] {

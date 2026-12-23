@@ -96,6 +96,7 @@ private:
                         ShaderCode &code,
                         std::uint8_t *set,
                         const std::array<std::uint32_t, 3> &groups);
+  void trace_constants(const ShaderCode &code);
   void trace_buffer(std::string_view kind, const ShaderResource &resource, VkDeviceAddress address, std::uint64_t size);
   void describe_storage(const Stage &stage, const ShaderResource &resource, NVNshaderStage which, std::uint8_t *set);
   void describe_texture(const Stage &stage, const ShaderResource &resource, std::uint8_t *set);

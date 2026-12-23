@@ -321,6 +321,7 @@ void Bindings::describe_uniform(const Stage &stage,
     write_buffer(set, resource.binding, driver_constants(stage, code.stage, groups).address, kDriverBufferBytes);
     return;
   case kConstantsBuffer:
+    trace_constants(code);
     write_buffer(set,
                  resource.binding,
                  shaders_.constants(code),
@@ -343,6 +344,20 @@ void Bindings::describe_uniform(const Stage &stage,
                 words(pools_, range, 512));
   }
   write_buffer(set, resource.binding, range.address, clamp(range.address, std::min(range.size, kLargestUniform)));
+}
+
+void Bindings::trace_constants(const ShaderCode &code) {
+  if (!trace_.on()) {
+    return;
+  }
+  std::string text;
+  for (std::size_t at = 0; at + sizeof(float) <= std::min<std::size_t>(code.constants.size(), 256);
+       at += sizeof(float)) {
+    float value = 0;
+    std::memcpy(&value, code.constants.data() + at, sizeof(value));
+    text += std::format(" {:.6g}", value);
+  }
+  trace_.line("    constants, {} bytes:{}", code.constants.size(), text);
 }
 
 void Bindings::trace_buffer(std::string_view kind,
@@ -442,7 +457,10 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
   if (is_buffer) {
     Pool *pool = what.pool;
     const VkDeviceAddress address = pool == nullptr ? 0 : pools_.address(*pool) + what.offset;
-    trace_buffer("texels", resource, address, clamp(address, what.layout.size()));
+    trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(*texture))),
+                 resource,
+                 address,
+                 clamp(address, what.layout.size()));
     write_buffer(
         set, resource.binding, address, clamp(address, what.layout.size()), format_info(format_of(*texture)).vulkan);
     return;
@@ -495,7 +513,10 @@ void Bindings::describe_image(const Stage &stage, const ShaderResource &resource
   if (is_buffer) {
     Pool *pool = what.pool;
     const VkDeviceAddress address = pool == nullptr ? 0 : pools_.address(*pool) + what.offset;
-    trace_buffer("texels", resource, address, clamp(address, what.layout.size()));
+    trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(*texture))),
+                 resource,
+                 address,
+                 clamp(address, what.layout.size()));
     write_buffer(
         set, resource.binding, address, clamp(address, what.layout.size()), format_info(format_of(*texture)).vulkan);
     return;

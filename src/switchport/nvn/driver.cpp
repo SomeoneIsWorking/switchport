@@ -107,8 +107,30 @@ std::optional<Frame> Driver::capture(std::chrono::milliseconds timeout) {
   return parts_->presenter.capture(timeout);
 }
 
-std::optional<RawPicture> Driver::capture_texture(std::uint64_t storage, std::chrono::milliseconds timeout) {
-  return parts_->presenter.capture_texture(storage, timeout);
+std::optional<RawPicture> Driver::capture_texture(const TextureRequest &request, std::chrono::milliseconds timeout) {
+  return parts_->renderer.probe().take(request, timeout);
+}
+
+std::vector<std::uint8_t> Driver::read_memory(std::uint64_t address, std::size_t bytes) {
+  const auto promise = std::make_shared<std::promise<std::vector<std::uint8_t>>>();
+  std::future<std::vector<std::uint8_t>> answer = promise->get_future();
+  parts_->thread.post([promise, address, bytes, &renderer = parts_->renderer] {
+    const auto place = renderer.pools().find(address);
+    if (bytes == 0 || !place || bytes > place->left()) {
+      promise->set_value({});
+      return;
+    }
+    renderer.open_commands();
+    GpuStream &stream = renderer.stream();
+    const Transient copy = stream.readback().take(bytes, 16);
+    const VkBufferCopy region{.srcOffset = place->offset, .dstOffset = copy.offset, .size = bytes};
+    vkCmdCopyBuffer(stream.commands(), place->pool->buffer(), copy.buffer, 1, &region);
+    stream.on_finished([promise, copy, bytes] {
+      promise->set_value({copy.data, copy.data + bytes});
+    });
+  });
+  return answer.wait_for(std::chrono::seconds(5)) == std::future_status::ready ? answer.get()
+                                                                               : std::vector<std::uint8_t>{};
 }
 
 std::optional<std::string> Driver::trace_frame(std::chrono::milliseconds timeout) {

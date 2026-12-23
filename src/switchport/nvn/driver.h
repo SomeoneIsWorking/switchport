@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace switchport::host {
 class PictureSurface;
@@ -36,8 +37,11 @@ public:
 
   /// The next picture the program presents.
   [[nodiscard]] std::optional<Frame> capture(std::chrono::milliseconds timeout);
-  /// The texels at a place in the program's memory, as the graphics card has them after the next frame.
-  [[nodiscard]] std::optional<RawPicture> capture_texture(std::uint64_t storage, std::chrono::milliseconds timeout);
+  /// Texels at a place in the program's memory, as the graphics card has them at a place in the frame.
+  [[nodiscard]] std::optional<RawPicture> capture_texture(const TextureRequest &request,
+                                                          std::chrono::milliseconds timeout);
+  /// Memory as the graphics card sees it; empty when no pool holds all of it.
+  [[nodiscard]] std::vector<std::uint8_t> read_memory(std::uint64_t address, std::size_t bytes);
   /// Everything drawn for the next frame, as text for a maintainer.
   [[nodiscard]] std::optional<std::string> trace_frame(std::chrono::milliseconds timeout);
   /// What the renderer has done so far, for a maintainer to read.

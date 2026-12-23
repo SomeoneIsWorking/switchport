@@ -13,7 +13,16 @@ struct Frame {
   std::vector<std::uint8_t> pixels;
 };
 
-/// The first level and layer of a texture as the graphics card holds it, rows without gaps.
+/// Which texels a maintainer wants.
+struct TextureRequest {
+  std::uint64_t storage = 0;
+  /// The hash of the shader whose first draw or dispatch the copy comes before; 0 for the end of the frame.
+  std::uint64_t before_shader = 0;
+  /// The layer, or the slice of a texture with depth.
+  std::uint32_t layer = 0;
+};
+
+/// The first level of one layer of a texture as the graphics card holds it, rows without gaps.
 struct RawPicture {
   std::uint32_t width = 0;
   std::uint32_t height = 0;

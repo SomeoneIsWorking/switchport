@@ -4,6 +4,7 @@
 #include "switchport/nvn/draw_state.h"
 #include "switchport/nvn/frame_trace.h"
 #include "switchport/nvn/render_pass.h"
+#include "switchport/nvn/texture_probe.h"
 #include "switchport/nvn/transfers.h"
 
 #include <atomic>
@@ -34,6 +35,10 @@ public:
 
   [[nodiscard]] FrameTrace &trace() {
     return trace_;
+  }
+
+  [[nodiscard]] TextureProbe &probe() {
+    return probe_;
   }
 
   void set_origin(NVNwindowOriginMode origin) {
@@ -78,6 +83,8 @@ private:
   void trace_targets(const SetRenderTargets &targets);
   /// The first words of a buffer as numbers, as they are now.
   void trace_program(std::size_t first, std::size_t count);
+  /// Copies a texture a maintainer wants before one of these stages runs.
+  void probe_program(std::size_t first, std::size_t count);
   /// False when nothing can be drawn.
   bool prepare_draw(std::uint32_t primitive);
   void bind_shaders(const std::array<Bindings::Set, kStages> &sets);
@@ -98,6 +105,7 @@ private:
   ShaderStore shaders_;
   Bindings bindings_;
   Transfers transfers_;
+  TextureProbe probe_;
   DrawState state_;
   std::atomic<NVNwindowOriginMode> origin_ = NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
   std::atomic<NVNdepthMode> depth_mode_ = NVN_DEPTH_MODE_NEAR_IS_MINUS_W;

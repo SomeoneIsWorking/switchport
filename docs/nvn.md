@@ -33,7 +33,9 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 ## Looking inside
 
 - `Driver::trace_frame` returns one frame as text: targets, draws with shaders, state, first vertex and uniform words,
-  textures, the first 2048 words of storage and texel buffers, and what is not bound. `Driver::capture_texture` returns one texture's texels.
+  textures, constants, the first 2048 words of storage and texel buffers, and what is not bound. `TextureProbe` copies one
+  layer of a texture at the end of the frame or before the first use of a shader; programs reuse memory within a frame, so
+  the end shows only what came last. `Driver::read_memory` returns the graphics card's memory.
 - `Options::shader_folder` keeps every shader as SPIR-V, named by hash and stage.
 
 ## Contracts

@@ -1,7 +1,7 @@
 ---
 id: "0013"
 title: Story scenes get almost no light
-status: investigating
+status: resolved
 symptom: "dark picture, only glowing parts and flat colour, in Sparks of Hope's ship after Continue the journey"
 state_items: [S004]
 tags: [nvn, lighting]
@@ -18,11 +18,13 @@ multiplies almost every light by the result. Fix: `ImageStore::take_newer` copie
 last wrote the storage as another texture with the same rows of bytes. Other shapes are only logged (`texture`).
 Checked in a run: the picture of the occlusion has values around 247 of 255 where it had 0 before.
 
-Still open: the scene stays dark. The picture before tone mapping has a median brightness of 0.003, so the lamps add
-nothing. The lighting shader (`ebc269bd9e819d14`) reads the lamps from two buffer textures, one entry per 64x64 tile and
-80 bytes per lamp. Beacon Beach, outdoors, looks much closer to right.
+Second cause, fixed: the brightness histogram was always empty, so the game kept its lowest exposure (0.33 where 21 is right).
+The histogram shader counts with atomic additions and ignores what they return. `AstOptimizer` in the shader translator
+deleted every assignment to an unused variable, the atomic operation with it. Fix: `InstructionInfo.HasSideEffects` is the one
+list of such instructions; `AstOptimizer` leaves them where they are and drops only the variable.
 
-Ruled out from a recorded frame: the tile list (91% of the sampled pixels lie in its depth range), the lamps' zone mask
-and position, the shadow map of the first lamp. Left: the shadow comparison and the lamps' falloff. `/draws` now lists
-uniform and texel buffers as raw words and the samplers' comparison, and `/texture` returns the stencil values after the
-depth, so that the shader can be worked out for one pixel.
+Checked in the same scene: the 1024 counts add up to 360000, a quarter of the picture's pixels, and the scene is lit.
+
+The lamps, the probe volume and the shadow maps were right all along. Two readings misled: `/texture` showed memory as it is
+after the frame, when the game has reused it (`before=<shader>` reads it at a chosen draw), and a statistic taken from
+every 97th texel of a 32x16 picture.

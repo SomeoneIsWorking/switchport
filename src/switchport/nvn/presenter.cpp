@@ -78,13 +78,9 @@ void Presenter::show(TextureInfo &texture, bool upper_left) {
     renderer_.open_commands();
     record_capture(texture, upper_left);
   }
-  const auto wanted_texture = [this] {
-    const std::lock_guard lock(capture_mutex_);
-    return std::exchange(wanted_texture_, std::nullopt);
-  }();
-  if (wanted_texture) {
+  if (renderer_.probe().wanted_before(0)) {
     renderer_.open_commands();
-    record_texture(*wanted_texture);
+    renderer_.probe().record();
   }
   std::optional<PresentSync> shown;
   if (swapchain_ != nullptr) {
@@ -97,62 +93,6 @@ void Presenter::show(TextureInfo &texture, bool upper_left) {
     swapchain_->present();
   }
   renderer_.next_frame();
-}
-
-void Presenter::record_texture(std::uint64_t storage) {
-  Image *image = renderer_.images().at(storage);
-  if (image == nullptr || image->samples != VK_SAMPLE_COUNT_1_BIT) {
-    return;
-  }
-  const FormatInfo &format = renderer_.images().held_format(image->textures.front()->shape.format);
-  const std::size_t plane = std::size_t{(image->extent.width + format.block_width - 1U) / format.block_width} *
-                            ((image->extent.height + format.block_height - 1U) / format.block_height) *
-                            format.block_bytes;
-  // The stencil values follow the depth.
-  const std::size_t stencil = format.has_stencil ? std::size_t{image->extent.width} * image->extent.height : 0;
-  const std::size_t depth = format.vulkan == VK_FORMAT_D32_SFLOAT_S8_UINT ? stencil * 4 : plane;
-  const std::size_t bytes = depth + stencil;
-  GpuStream &stream = renderer_.stream();
-  const Transient copy = stream.readback().take(bytes, 256);
-  const VkImageAspectFlags aspect = format.is_depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-  const VkBufferImageCopy region{
-      .bufferOffset = copy.offset,
-      .bufferRowLength = 0,
-      .bufferImageHeight = 0,
-      .imageSubresource = {.aspectMask = aspect, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
-      .imageOffset = {},
-      .imageExtent = {.width = image->extent.width, .height = image->extent.height, .depth = 1}};
-  vkCmdCopyImageToBuffer(stream.commands(), image->handle, VK_IMAGE_LAYOUT_GENERAL, copy.buffer, 1, &region);
-  if (stencil != 0) {
-    VkBufferImageCopy second = region;
-    second.bufferOffset += depth;
-    second.imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
-    vkCmdCopyImageToBuffer(stream.commands(), image->handle, VK_IMAGE_LAYOUT_GENERAL, copy.buffer, 1, &second);
-  }
-  image->used = stream.ticket();
-  stream.on_finished([this,
-                      copy,
-                      bytes,
-                      width = image->extent.width,
-                      height = image->extent.height,
-                      number = static_cast<std::uint32_t>(format.vulkan)] {
-    {
-      const std::lock_guard lock(capture_mutex_);
-      texture_ =
-          RawPicture{.width = width, .height = height, .format = number, .bytes = {copy.data, copy.data + bytes}};
-    }
-    captured_.notify_all();
-  });
-}
-
-std::optional<RawPicture> Presenter::capture_texture(std::uint64_t storage, std::chrono::milliseconds timeout) {
-  std::unique_lock lock(capture_mutex_);
-  wanted_texture_ = storage;
-  texture_.reset();
-  captured_.wait_for(lock, timeout, [this] {
-    return texture_.has_value();
-  });
-  return std::exchange(texture_, std::nullopt);
 }
 
 std::optional<Frame> Presenter::capture(std::chrono::milliseconds timeout) {
