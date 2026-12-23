@@ -208,6 +208,17 @@ void Renderer::update_voice(Voice &voice, std::span<const std::uint8_t> data) {
       resource(i).stop();
     }
   }
+  if (state != voice.state || voice.fresh) {
+    lucent::debug("audio",
+                  "voice {}: state {}, format {}, {} channels, {} Hz, volume {}, mix {}",
+                  &voice - voices_.data(),
+                  static_cast<int>(state),
+                  static_cast<int>(voice.source.format),
+                  channels,
+                  voice.sample_rate,
+                  voice.volume,
+                  voice.mix);
+  }
   voice.state = state;
 }
 

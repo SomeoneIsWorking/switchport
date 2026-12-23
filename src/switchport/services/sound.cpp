@@ -1,5 +1,6 @@
 #include "switchport/services/sound.h"
 
+#include "switchport/audio/level_meter.h"
 #include "switchport/audio/output.h"
 #include "switchport/audio/renderer.h"
 
@@ -125,7 +126,7 @@ class AudioOut final : public ipc::Service {
 public:
   AudioOut(std::uint32_t channels, bool audible, kernel::Scheduler &scheduler)
       : Service("IAudioOut"), scheduler_(scheduler), output_(kSampleRate, channels, audible), channels_(channels),
-        thread_([this] {
+        meter_(kSampleRate, channels), thread_([this] {
           run();
         }) {
     on(0, "GetAudioOutState", [this](ipc::Request &request) {
@@ -202,7 +203,10 @@ public:
       request.out(std::uint8_t{1});
       return kSuccess;
     });
-    accept(12, "SetAudioOutVolume");
+    on(12, "SetAudioOutVolume", [](ipc::Request &request) {
+      lucent::debug("audio", "the program asks for output volume {}, which is left out", request.in<float>());
+      return kSuccess;
+    });
     answer(13, "GetAudioOutVolume", 1.0F);
   }
   ~AudioOut() override {
@@ -237,8 +241,11 @@ private:
         if (!queued_.empty()) {
           next = queued_.front();
           queued_.pop_front();
-          output_.push({reinterpret_cast<const std::int16_t *>(next.samples),
-                        next.size / sizeof(std::int16_t)}); // NOLINT(performance-no-int-to-ptr)
+          const std::span samples(
+              reinterpret_cast<const std::int16_t *>(next.samples), // NOLINT(performance-no-int-to-ptr)
+              next.size / sizeof(std::int16_t));
+          output_.push(samples);
+          meter_.add(samples);
           played_ += next.size / sizeof(std::int16_t) / channels_;
           released_.push_back(next.tag);
         }
@@ -254,6 +261,7 @@ private:
   kernel::Scheduler &scheduler_;
   audio::Output output_;
   std::uint32_t channels_;
+  audio::LevelMeter meter_;
   std::shared_ptr<kernel::Event> released_event_ = std::make_shared<kernel::Event>();
   std::mutex mutex_;
   std::deque<Buffer> queued_;
