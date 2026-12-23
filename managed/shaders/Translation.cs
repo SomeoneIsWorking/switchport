@@ -49,6 +49,9 @@ internal unsafe struct TranslationRequest
     public int SubgroupSize;
     public int StorageOffsetAlignment;
     public int GatherBiasBits;
+
+    /// <summary>Outputs the next stage reads and this one never writes: a bit per component, four per attribute.</summary>
+    public fixed uint UnwrittenOutputs[4];
     public InputTopology Topology;
     public TessPatchType TessellationPatch;
     public TessSpacing TessellationSpacing;

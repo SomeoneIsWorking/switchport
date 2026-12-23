@@ -31,6 +31,7 @@ struct TranslationRequest {
   std::int32_t subgroup_size;
   std::int32_t storage_offset_alignment;
   std::int32_t gather_bias_bits;
+  VaryingMask unwritten;
   std::uint8_t topology;
   std::int32_t tessellation_patch;
   std::int32_t tessellation_spacing;
@@ -88,6 +89,8 @@ constexpr std::uint32_t kComputeMagic = 0x12345679;
 constexpr std::size_t kCodeHeader = 0x30;
 /// The hardware's own header in front of the instructions of graphics stages.
 constexpr std::size_t kProgramHeader = 0x50;
+constexpr std::size_t kHeaderInputs = 0x18;
+constexpr std::size_t kHeaderOutputs = 0x36;
 constexpr std::size_t kComputeCode = 0x100;
 constexpr std::uint32_t kLargestCode = 1U << 24;
 constexpr std::int32_t kLocalMemory = 0x1000;
@@ -112,6 +115,18 @@ NVNshaderStage stage_of(std::uint32_t header) {
   default:
     return NVN_SHADER_STAGE_VERTEX;
   }
+}
+
+/// The vectors a fragment shader reads, from its header: two bits of interpolation per component.
+VaryingMask fragment_inputs(const std::uint8_t *header) {
+  const auto modes = read<std::array<std::uint64_t, 4>>(header, kHeaderInputs);
+  VaryingMask result{};
+  for (std::size_t component = 0; component < 128; ++component) {
+    if ((modes.at(component / 32) >> component % 32 * 2 & 3) != 0) {
+      result.at(component / 32) |= 1U << component % 32;
+    }
+  }
+  return result;
 }
 
 VkShaderStageFlagBits vulkan_stage(NVNshaderStage stage) {
@@ -162,6 +177,9 @@ ShaderState relevant(const ShaderCode &code, const ShaderState &state) {
     result.flags |= code.early_depth_test ? ShaderState::kEarlyDepthTest : 0;
   } else if (code.stage == NVN_SHADER_STAGE_COMPUTE) {
     result.flags = 0;
+  }
+  if (code.stage != NVN_SHADER_STAGE_FRAGMENT && code.stage != NVN_SHADER_STAGE_COMPUTE) {
+    result.unwritten = state.unwritten;
   }
   return result;
 }
@@ -230,6 +248,32 @@ std::uint16_t sampler_kind(NVNtextureTarget target) {
   }
 }
 
+const ShaderCode *stage_after(const std::array<ShaderCode *, kStages> &stages, NVNshaderStage stage) {
+  constexpr std::array kOrder{NVN_SHADER_STAGE_VERTEX,
+                              NVN_SHADER_STAGE_TESS_CONTROL,
+                              NVN_SHADER_STAGE_TESS_EVALUATION,
+                              NVN_SHADER_STAGE_GEOMETRY,
+                              NVN_SHADER_STAGE_FRAGMENT};
+  const auto place = std::ranges::find(kOrder, stage);
+  if (place == kOrder.end()) {
+    return nullptr;
+  }
+  const auto next = std::find_if(place + 1, kOrder.end(), [&](NVNshaderStage each) {
+    return stages.at(each) != nullptr;
+  });
+  return next == kOrder.end() ? nullptr : stages.at(*next);
+}
+
+VaryingMask unwritten_outputs(const ShaderCode &code, const ShaderCode *next) {
+  VaryingMask result{};
+  if (next != nullptr) {
+    std::ranges::transform(next->reads, code.writes, result.begin(), [](std::uint32_t read, std::uint32_t written) {
+      return read & ~written;
+    });
+  }
+  return result;
+}
+
 ShaderStore::~ShaderStore() {
   for (const auto &[hash, code] : codes_) {
     for (const auto &variant : code->variants) {
@@ -276,6 +320,12 @@ ShaderCode *ShaderStore::intern(const std::uint8_t *control, const std::uint8_t 
   known->code.assign(code + (compute ? kComputeCode : kCodeHeader), code + bytes);
   known->code.resize((known->code.size() + 7) / 8 * 8);
   known->constants.assign(code + constants, code + bytes);
+  if (known->stage == NVN_SHADER_STAGE_FRAGMENT) {
+    known->reads = fragment_inputs(code + kCodeHeader);
+  } else if (!compute) {
+    known->reads = read<VaryingMask>(code + kCodeHeader, kHeaderInputs);
+    known->writes = read<VaryingMask>(code + kCodeHeader, kHeaderOutputs);
+  }
   if (compute) {
     known->workgroup = read<std::array<std::int32_t, 3>>(control, kControlWorkgroup);
     known->shared_memory = read<std::int32_t>(control, kControlSharedMemory);
@@ -348,6 +398,7 @@ ShaderStore::translate(ShaderCode &code, const ShaderState &state, const BoundSl
   request.subgroup_size = static_cast<std::int32_t>(device_.subgroup_size());
   request.storage_offset_alignment = static_cast<std::int32_t>(device_.limits().minStorageBufferOffsetAlignment);
   request.gather_bias_bits = 0;
+  request.unwritten = state.unwritten;
   request.topology = state.topology;
   request.tessellation_patch = 1;
   request.point_size = state.point_size;

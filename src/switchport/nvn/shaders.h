@@ -43,6 +43,9 @@ public:
   [[nodiscard]] virtual std::uint8_t image_format(std::uint32_t slot) const = 0;
 };
 
+/// Components of the 32 vectors one stage hands to the next: a bit each, four per vector.
+using VaryingMask = std::array<std::uint32_t, 4>;
+
 /// State outside a shader's code that its translation depends on.
 struct ShaderState {
   std::array<std::uint8_t, kVertexAttributes> attributes{};
@@ -50,6 +53,8 @@ struct ShaderState {
   std::uint32_t flags = 0;
   std::uint8_t topology = 0;
   float point_size = 1;
+  /// Outputs the next stage reads and this one never writes; the hardware gives them (0, 0, 0, 1).
+  VaryingMask unwritten{};
 
   enum Flag : std::uint32_t {
     kEarlyDepthTest = 1,
@@ -100,11 +105,18 @@ struct ShaderCode {
   std::array<std::int32_t, 3> workgroup{};
   std::int32_t shared_memory = 0;
   bool early_depth_test = false;
+  VaryingMask reads{};
+  VaryingMask writes{};
 
   /// The renderer's: translations so far, and the constants on the graphics card.
   std::vector<std::unique_ptr<ShaderVariant>> variants;
   GpuBuffer constants_buffer;
 };
+
+/// The graphics stage that reads what this one writes; null after the last.
+[[nodiscard]] const ShaderCode *stage_after(const std::array<ShaderCode *, kStages> &stages, NVNshaderStage stage);
+/// What `next` reads that `code` never writes.
+[[nodiscard]] VaryingMask unwritten_outputs(const ShaderCode &code, const ShaderCode *next);
 
 struct ProgramInfo {
   /// By stage.

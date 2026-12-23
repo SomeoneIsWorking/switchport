@@ -110,6 +110,8 @@ private:
   std::atomic<NVNwindowOriginMode> origin_ = NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
   std::atomic<NVNdepthMode> depth_mode_ = NVN_DEPTH_MODE_NEAR_IS_MINUS_W;
   std::array<ShaderCode *, kStages> program_{};
+  /// By stage: what the next stage reads and this one never writes.
+  std::array<VaryingMask, kStages> unwritten_{};
   std::array<VkShaderEXT, kStages> bound_shaders_{};
   bool shaders_known_ = false;
   bool barrier_waiting_ = false;

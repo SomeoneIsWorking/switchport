@@ -63,7 +63,12 @@ internal static unsafe class ShaderExports
             RequestAccessor accessor = new(request);
             TranslationFlags flags = request->IsCompute != 0 ? TranslationFlags.Compute : TranslationFlags.None;
             TranslationOptions options = new(TargetLanguage.Spirv, TargetApi.Vulkan, flags);
-            ShaderProgram program = Translator.CreateContext(0, accessor, options).Translate();
+            TranslatorContext context = Translator.CreateContext(0, accessor, options);
+            uint* unwritten = request->UnwrittenOutputs;
+            context.SetDefaultOutputs(new UInt128(
+                (ulong)unwritten[3] << 32 | unwritten[2],
+                (ulong)unwritten[1] << 32 | unwritten[0]));
+            ShaderProgram program = context.Translate();
             return Pack(program, accessor.Messages);
         }
         catch (Exception error)

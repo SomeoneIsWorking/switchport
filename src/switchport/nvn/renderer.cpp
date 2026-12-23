@@ -240,7 +240,7 @@ void Renderer::trace_program(std::size_t first, std::size_t count) {
     }
   }
   trace_.line("  {}", state_.describe());
-  for (std::size_t i = 0; i < 2; ++i) {
+  for (std::size_t i = 0; i < bindings_.vertex_buffers().size(); ++i) {
     const NVNbufferRange &range = bindings_.vertex_buffers().at(i);
     if (range.size != 0) {
       trace_.line("  vertices {} at {:#x}+{:#x}: {}", i, range.address, range.size, words(pools_, range, 56));
@@ -262,6 +262,12 @@ void Renderer::bind(const BindProgram &command) {
     if ((command.stages >> stage & 1) != 0) {
       program_.at(stage) = command.program == nullptr ? nullptr : command.program->stages.at(stage);
     }
+  }
+  for (std::size_t stage = 0; stage < kGraphicsStages.size(); ++stage) {
+    const ShaderCode *code = program_.at(stage);
+    unwritten_.at(stage) = code == nullptr
+                               ? VaryingMask{}
+                               : unwritten_outputs(*code, stage_after(program_, static_cast<NVNshaderStage>(stage)));
   }
 }
 
@@ -328,6 +334,7 @@ bool Renderer::prepare_draw(std::uint32_t primitive) {
     for (std::size_t stage = 0; stage < kGraphicsStages.size(); ++stage) {
       ShaderCode *code = program_.at(stage);
       if (code != nullptr) {
+        state.unwritten = unwritten_.at(stage);
         sets.at(stage) = bindings_.prepare(static_cast<NVNshaderStage>(stage), *code, state);
         if (sets.at(stage).variant == nullptr) {
           ++counts_.skipped_draws;

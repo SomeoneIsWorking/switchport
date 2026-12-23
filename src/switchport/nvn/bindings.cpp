@@ -466,11 +466,15 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
     return;
   }
   const SamplerInfo *sampler = this->sampler(handle);
-  trace_.line("    texture {:#x} {}x{} format {:#x}, view {}, sampler {}",
+  trace_.line("    texture {:#x} {}x{} format {:#x}, swizzle {}{}{}{}, view {}, sampler {}",
               what.storage,
               what.shape.width,
               what.shape.height,
               static_cast<std::uint32_t>(what.shape.format),
+              what.swizzle[0],
+              what.swizzle[1],
+              what.swizzle[2],
+              what.swizzle[3],
               static_cast<std::uint32_t>(texture->view.set),
               sampler == nullptr ? std::string("missing")
                                  : std::format("min {} mag {} levels {}..{} anisotropy {} compare {}/{}",
