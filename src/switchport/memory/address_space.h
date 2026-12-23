@@ -100,6 +100,10 @@ private:
     std::uint32_t permission = kNone;
     std::uint32_t attribute = 0;
     bool operator==(const State &) const = default;
+    /// Counts toward the program's use of memory; pages that moved away count where they went.
+    [[nodiscard]] bool committed() const {
+      return kind != Kind::Free && kind != Kind::Inaccessible && (attribute & kAttributeLocked) == 0;
+    }
   };
 
   void split(std::uint64_t address);
@@ -108,6 +112,7 @@ private:
 
   mutable std::mutex mutex_;
   std::map<std::uint64_t, State> blocks_;
+  std::uint64_t committed_ = 0;
   Range whole_;
   Range code_;
   Range alias_;

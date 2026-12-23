@@ -72,7 +72,9 @@ template <typename Change> void AddressSpace::change(std::uint64_t base, std::ui
   split(base + size);
   for (auto it = blocks_.find(base); it->first < base + size; ++it) {
     const std::uint64_t block_size = std::next(it)->first - it->first;
+    committed_ -= it->second.committed() ? block_size : 0;
     apply(it->first, block_size, it->second);
+    committed_ += it->second.committed() ? block_size : 0;
   }
   merge(base, base + size);
 }
@@ -167,14 +169,7 @@ bool AddressSpace::is_free(std::uint64_t base, std::uint64_t size) const {
 
 std::uint64_t AddressSpace::committed_bytes() const {
   const std::lock_guard lock(mutex_);
-  std::uint64_t total = 0;
-  for (auto it = blocks_.begin(); std::next(it) != blocks_.end(); ++it) {
-    const State &state = it->second;
-    if (state.kind != Kind::Free && state.kind != Kind::Inaccessible && (state.attribute & kAttributeLocked) == 0) {
-      total += std::next(it)->first - it->first;
-    }
-  }
-  return total;
+  return committed_;
 }
 
 bool AddressSpace::try_read(std::uint64_t address, void *destination, std::size_t size) const {
