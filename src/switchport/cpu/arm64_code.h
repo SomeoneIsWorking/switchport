@@ -21,6 +21,11 @@ constexpr std::uint32_t jump(std::uint32_t to) {
   return 0xD61F0000U | to << 5U;
 }
 
+/// bl <target>, for the instruction at `place`; the two are less than 128 MiB apart.
+constexpr std::uint32_t call(std::uint64_t place, std::uint64_t target) {
+  return 0x94000000U | (static_cast<std::uint32_t>((target - place) >> 2U) & 0x3FFFFFFU);
+}
+
 /// mov w<to>, #value
 constexpr std::uint32_t move(std::uint32_t to, std::uint16_t value) {
   return 0x52800000U | static_cast<std::uint32_t>(value) << 5U | to;
