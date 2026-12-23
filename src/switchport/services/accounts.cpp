@@ -2,6 +2,8 @@
 
 #include "switchport/services/system.h"
 
+#include <algorithm>
+
 namespace switchport::services {
 
 namespace {

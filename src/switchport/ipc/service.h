@@ -3,6 +3,7 @@
 #include "switchport/kernel/objects.h"
 #include "switchport/kernel/process.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <functional>

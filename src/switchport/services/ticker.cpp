@@ -1,5 +1,7 @@
 #include "switchport/services/ticker.h"
 
+#include <algorithm>
+
 namespace switchport::services {
 
 Ticker::Ticker(std::chrono::nanoseconds period, std::function<void()> tick)

@@ -2,6 +2,8 @@
 
 #include <lucent/log.h>
 
+#include <algorithm>
+
 namespace switchport::services {
 
 namespace {

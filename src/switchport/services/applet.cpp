@@ -4,6 +4,7 @@
 
 #include <lucent/log.h>
 
+#include <algorithm>
 #include <deque>
 
 namespace switchport::services {

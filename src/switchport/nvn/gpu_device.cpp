@@ -2,8 +2,6 @@
 
 #include <lucent/log.h>
 
-#include <vulkan/vk_enum_string_helper.h>
-
 #include <algorithm>
 #include <array>
 #include <format>
@@ -110,7 +108,7 @@ int preference(VkPhysicalDeviceType type) {
 
 void check(VkResult result, const char *what) {
   if (result < 0) {
-    throw std::runtime_error(std::format("{}: {}", what, string_VkResult(result)));
+    throw std::runtime_error(std::format("{}: VkResult {}", what, static_cast<int>(result)));
   }
 }
 

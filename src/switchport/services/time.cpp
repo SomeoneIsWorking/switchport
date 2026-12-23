@@ -1,5 +1,6 @@
 #include "switchport/services/time.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <ctime>
