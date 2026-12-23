@@ -19,3 +19,6 @@ Fix: `unwritten_outputs` compares what the two stages' headers say they write an
 translation writes the default for the difference (`ShaderState::unwritten`, `TranslatorContext.SetDefaultOutputs`).
 
 Checked on the same screen: the vertex shaders now write alpha 1 and the shaded floor is lit.
+
+Kenji-NX at f16cbdd8c, by reading only (2026-12-23): it does not have this fault. Its `ShaderCache` decodes the stages of a
+program together and calls `SetNextStage`, which makes the translator write the defaults.

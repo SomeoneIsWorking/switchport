@@ -28,3 +28,6 @@ Checked in the same scene: the 1024 counts add up to 360000, a quarter of the pi
 The lamps, the probe volume and the shadow maps were right all along. Two readings misled: `/texture` showed memory as it is
 after the frame, when the game has reused it (`before=<shader>` reads it at a chosen draw), and a statistic taken from
 every 97th texel of a 32x16 picture.
+
+Kenji-NX at f16cbdd8c, by reading only (2026-12-23): its `AstOptimizer.Optimize` has the same second fault. It removes the
+assignment to an unused variable whatever the source is, though its earlier `Optimizer` pass keeps atomics. Not run there.
