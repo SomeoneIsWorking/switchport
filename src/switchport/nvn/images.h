@@ -82,6 +82,9 @@ struct Image {
   std::uint64_t used = 0;
   std::uint64_t written = 0;
   std::uint64_t checked = 0;
+  /// Where the last write by the GPU, and the last one these texels show, stand among all writes.
+  std::uint64_t last_write = 0;
+  std::uint64_t shown_write = 0;
   bool in_main = false;
   std::vector<std::pair<ViewKey, VkImageView>> views;
   std::vector<TextureInfo *> textures;
@@ -162,6 +165,8 @@ private:
   void refresh(TextureInfo &texture, Image &image);
   void upload(TextureInfo &texture, Image &image, const std::uint8_t *texels);
   void clear(Image &image);
+  /// Takes over what the GPU wrote to the same storage as a texture of another format or shape.
+  void take_newer(const TextureInfo &texture, Image &image);
   void write_back(TextureInfo &texture, Image &image);
   [[nodiscard]] VkCommandBuffer commands_for(const Image &image);
   [[nodiscard]] VkImageView create_view(const Image &image, const ViewKey &key, const ResolvedView &range) const;
@@ -184,6 +189,7 @@ private:
   std::uint64_t frame_ = 1;
   std::uint64_t generation_ = 0;
   std::uint64_t next_serial_ = 1;
+  std::uint64_t writes_ = 0;
   std::vector<std::uint8_t> scratch_;
 };
 

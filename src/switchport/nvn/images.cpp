@@ -91,6 +91,21 @@ bool copies_plainly(const FormatInfo &format) {
          (format.vulkan == VK_FORMAT_D32_SFLOAT && format.block_bytes == 4);
 }
 
+/// The first level of both is the same bytes in the same places.
+bool shares_layout(const TextureShape &left, const TextureShape &right) {
+  const auto row_bytes = [](const TextureShape &shape) {
+    const FormatInfo &format = format_info(shape.format);
+    return (shape.extent(0).width + format.block_width - 1U) / format.block_width * format.block_bytes;
+  };
+  const auto rows = [](const TextureShape &shape) {
+    const FormatInfo &format = format_info(shape.format);
+    return (shape.extent(0).height + format.block_height - 1U) / format.block_height;
+  };
+  return row_bytes(left) == row_bytes(right) && rows(left) == rows(right) && left.linear() == right.linear() &&
+         left.extent(0).depth == right.extent(0).depth && left.layers() == right.layers() && left.samples <= 1 &&
+         right.samples <= 1;
+}
+
 } // namespace
 
 std::size_t ImageStore::TextureKeyHash::operator()(const TextureKey &key) const {
@@ -294,6 +309,8 @@ void ImageStore::make_storage(TextureInfo &texture, Image *&image) {
   next.returning = old.returning;
   next.written = old.written;
   next.checked = old.checked;
+  next.last_write = old.last_write;
+  next.shown_write = old.shown_write;
   if (old.used != 0) {
     leave_rendering_();
     const VkCommandBuffer commands = stream_.commands();
@@ -504,9 +521,71 @@ void ImageStore::refresh(TextureInfo &texture, Image &image) {
   upload(texture, image, texels);
 }
 
+void ImageStore::take_newer(const TextureInfo &texture, Image &image) {
+  Image *newest = nullptr;
+  for (auto [at, end] = images_.equal_range(image.storage); at != end; ++at) {
+    Image &other = *at->second;
+    if (&other != &image && other.last_write > (newest == nullptr ? image.shown_write : newest->last_write)) {
+      newest = &other;
+    }
+  }
+  if (newest == nullptr) {
+    return;
+  }
+  image.shown_write = newest->last_write;
+  const TextureShape &from = newest->textures.front()->shape;
+  const TextureShape &to = texture.shape;
+  const FormatInfo &from_format = format_info(from.format);
+  const FormatInfo &to_format = format_info(to.format);
+  if (!shares_layout(from, to) || !copies_plainly(from_format) || !copies_plainly(to_format) ||
+      is_unpacked(from.format) || is_unpacked(to.format)) {
+    lucent::debug("texture",
+                  "{}x{} format {:#x} at {:#x} cannot show what was written as {}x{} format {:#x}",
+                  image.extent.width,
+                  image.extent.height,
+                  static_cast<std::uint32_t>(to.format),
+                  image.storage,
+                  newest->extent.width,
+                  newest->extent.height,
+                  static_cast<std::uint32_t>(from.format));
+    return;
+  }
+  leave_rendering_();
+  const VkCommandBuffer commands = stream_.commands();
+  const std::uint64_t row =
+      std::uint64_t{(image.extent.width + to_format.block_width - 1U) / to_format.block_width} * to_format.block_bytes;
+  const std::uint64_t rows = (image.extent.height + to_format.block_height - 1U) / to_format.block_height;
+  const Transient between = stream_.scratch().take(row * rows * image.extent.depth * image.layers, 256);
+  const auto region = [&between](const Image &of, const FormatInfo &format) {
+    return VkBufferImageCopy{.bufferOffset = between.offset,
+                             .bufferRowLength = 0,
+                             .bufferImageHeight = 0,
+                             .imageSubresource = {.aspectMask = format.aspects(),
+                                                  .mipLevel = 0,
+                                                  .baseArrayLayer = 0,
+                                                  .layerCount = of.layers},
+                             .imageOffset = {},
+                             .imageExtent = of.extent};
+  };
+  const VkBufferImageCopy out = region(*newest, from_format);
+  const VkBufferImageCopy in = region(image, to_format);
+  full_barrier(commands);
+  vkCmdCopyImageToBuffer(commands, newest->handle, VK_IMAGE_LAYOUT_GENERAL, between.buffer, 1, &out);
+  full_barrier(commands);
+  vkCmdCopyBufferToImage(commands, between.buffer, image.handle, VK_IMAGE_LAYOUT_GENERAL, 1, &in);
+  full_barrier(commands);
+  stream_.note_work();
+  newest->used = stream_.ticket();
+  newest->in_main = true;
+}
+
 Image &ImageStore::use(TextureInfo &texture, Intent intent, bool as_storage) {
   Image &image = find_or_create(texture, as_storage);
   refresh(texture, image);
+  take_newer(texture, image);
+  if (intent == Intent::Write) {
+    image.last_write = image.shown_write = ++writes_;
+  }
   image.used = stream_.ticket();
   image.in_main = true;
   if (intent == Intent::Write && image.written != stream_.ticket()) {

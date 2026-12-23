@@ -12,6 +12,7 @@ namespace {
 constexpr std::uint64_t kTransientChunk = 16ULL << 20;
 constexpr std::uint64_t kDescriptorChunk = 8ULL << 20;
 constexpr std::uint64_t kReadbackChunk = 4ULL << 20;
+constexpr std::uint64_t kScratchChunk = 16ULL << 20;
 constexpr VkBufferUsageFlags kTransientUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
                                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                                                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
@@ -91,7 +92,11 @@ void TransientArena::reuse(std::vector<GpuBuffer> chunks) {
 GpuStream::GpuStream(const GpuDevice &device)
     : device_(device), transient_(device, kTransientUsage, kTransientChunk),
       descriptors_(device, kDescriptorUsage, kDescriptorChunk),
-      readback_(device, VK_BUFFER_USAGE_TRANSFER_DST_BIT, kReadbackChunk, GpuBuffer::Access::Readback) {
+      readback_(device, VK_BUFFER_USAGE_TRANSFER_DST_BIT, kReadbackChunk, GpuBuffer::Access::Readback),
+      scratch_(device,
+               VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+               kScratchChunk,
+               GpuBuffer::Access::Device) {
   const VkSemaphoreTypeCreateInfo type{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO,
                                        .pNext = nullptr,
                                        .semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE,
@@ -199,6 +204,7 @@ void GpuStream::submit(const PresentSync &present) {
   batch_->transient = transient_.finish();
   batch_->descriptors = descriptors_.finish();
   batch_->readback = readback_.finish();
+  batch_->scratch = scratch_.finish();
   {
     const std::lock_guard lock(mutex_);
     sent_.push_back(std::move(batch_));
@@ -215,6 +221,7 @@ void GpuStream::finish(Batch &batch) {
   transient_.reuse(std::exchange(batch.transient, {}));
   descriptors_.reuse(std::exchange(batch.descriptors, {}));
   readback_.reuse(std::exchange(batch.readback, {}));
+  scratch_.reuse(std::exchange(batch.scratch, {}));
   check(vkResetCommandPool(device_.handle(), batch.pool, 0), "reset a command pool");
   batch.early_begun = false;
   batch.has_work = false;

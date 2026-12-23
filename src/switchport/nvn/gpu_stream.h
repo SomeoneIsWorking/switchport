@@ -76,6 +76,10 @@ public:
   [[nodiscard]] TransientArena &readback() {
     return readback_;
   }
+  /// Only for the graphics card, between two copies.
+  [[nodiscard]] TransientArena &scratch() {
+    return scratch_;
+  }
 
   /// The ticket of the batch being recorded.
   [[nodiscard]] std::uint64_t ticket() const {
@@ -113,6 +117,7 @@ private:
     std::vector<GpuBuffer> transient;
     std::vector<GpuBuffer> descriptors;
     std::vector<GpuBuffer> readback;
+    std::vector<GpuBuffer> scratch;
   };
 
   void begin_batch();
@@ -123,6 +128,7 @@ private:
   TransientArena transient_;
   TransientArena descriptors_;
   TransientArena readback_;
+  TransientArena scratch_;
   VkSemaphore timeline_ = VK_NULL_HANDLE;
   std::unique_ptr<Batch> batch_;
   std::uint64_t ticket_ = 0;

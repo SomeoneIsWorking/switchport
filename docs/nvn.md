@@ -24,6 +24,8 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 
 - A texture is a Vulkan image filled from its storage. Storage the CPU may write is compared by hash once a frame, at
   the texture's first use. An image the GPU wrote goes back to storage at the end of the batch when the CPU may read it.
+- Textures of different formats or shapes at one storage have an image each. Before one is used it takes over the first
+  level of the image written last, if both hold the same rows of bytes.
 - Descriptor pools hold this driver's own 32 bytes in each slot of the guest's memory.
 
 - ASTC is decoded to RGBA8 on the processor (`nvn/astc_decoder.h`) where the graphics card has none.
@@ -47,4 +49,4 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 
 Each logs one line when a program uses it: alpha test, `DrawTexture`, clears of some channels only, clears of part of a
 texture, arrays of textures in shaders, transform feedback, conditional rendering, `WaitEvent`, viewport swizzles, occlusion counts, tessellation of anything but triangles, uploads to a depth and
-stencil texture, copies between formats of one storage, virtual textures larger than what is mapped.
+stencil texture, carrying texels between shapes of one storage that differ in rows of bytes, virtual textures larger than what is mapped.
