@@ -68,7 +68,7 @@ public:
   /// Replaces the guest function at `address` with a host function.
   void replace(std::uint64_t address, std::string name, HostFunction function);
 
-  /// Changes instructions of the program, before it starts.
+  /// Changes instructions or constants of the program, before it starts.
   void write_code(std::uint64_t address, std::span<const std::uint32_t> code);
   /// A zeroed page that the program's code can reach relative to itself, for data or for code from `write_code`.
   std::uint64_t add_page();
