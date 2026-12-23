@@ -38,6 +38,8 @@ public:
 
   /// Pictures of the program the port draws on.
   [[nodiscard]] RedrawnPictures &redrawn();
+  /// How many pictures the program presented.
+  [[nodiscard]] std::uint64_t presented() const;
   /// The next picture the program presents.
   [[nodiscard]] std::optional<Frame> capture(std::chrono::milliseconds timeout);
   /// Texels at a place in the program's memory, as the graphics card has them at a place in the frame.

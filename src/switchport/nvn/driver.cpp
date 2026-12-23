@@ -141,6 +141,10 @@ std::optional<std::string> Driver::trace_frame(std::chrono::milliseconds timeout
   return parts_->renderer.trace().take(timeout);
 }
 
+std::uint64_t Driver::presented() const {
+  return parts_->presenter.presented();
+}
+
 std::string Driver::describe() const {
   const auto counts = std::make_shared<std::promise<Renderer::Counts>>();
   std::future<Renderer::Counts> answer = counts->get_future();
