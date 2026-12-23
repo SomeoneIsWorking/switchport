@@ -8,7 +8,7 @@ Dependencies point down this list: a module uses only those below it.
 | `src/switchport/services` | The system services a game talks to; `sound` is audren:u and audout:u, `opus` is hwopus, `internet` the socket and account-network services, `guest_log` the game's own log lines | `services/system.h` |
 | `src/switchport/nvn` | NVN on Vulkan: objects, command recording, translation of state and shaders, presentation | `nvn/driver.h`, [nvn.md](nvn.md) |
 | `src/switchport/audio` | Mixing what the audio services play, and the output device | `audio/output.h` |
-| `src/switchport/input` | Host controllers and keyboard as console controllers | `input/controllers.h` |
+| `src/switchport/input` | Host controllers and keyboard as console controllers | `input/controllers.h`; for tests `input/virtual_pad.h` |
 | `src/switchport/host` | The window, its events and the surface pictures appear on | `host/window.h` |
 | `src/switchport/ipc` | The message format between guest and services | `ipc/service.h` |
 | `src/switchport/kernel` | Threads, scheduling, handles, supervisor calls | `kernel/process.h` |

@@ -31,11 +31,24 @@ private:
   std::int64_t size_;
 };
 
+/// What a file is, and the titles it holds.
+struct PackageSurvey {
+  enum class Form : std::uint8_t { None, Card, Package };
+  Form form = Form::None;
+  /// Those of the tickets, which need no key; with a key file those of the contents too.
+  std::vector<std::uint64_t> titles;
+};
+
+/// Looks at a file without opening the game; `key_file` may be empty. Throws `std::runtime_error` with the reason when
+/// a package cannot be read.
+[[nodiscard]] PackageSurvey survey_package(const std::filesystem::path &key_file, const std::filesystem::path &file);
+
 /// The player's XCI and NSP files of one game: base, update and add-ons.
 class GamePackages {
 public:
-  /// Throws `std::runtime_error` with the reason when they cannot be opened.
-  GamePackages(const std::filesystem::path &key_folder, std::span<const std::filesystem::path> files);
+  /// `key_file` is the console's prod.keys; a title.keys beside it is read too. Throws `std::runtime_error` with the
+  /// reason when they cannot be opened.
+  GamePackages(const std::filesystem::path &key_file, std::span<const std::filesystem::path> files);
   ~GamePackages();
   GamePackages(const GamePackages &) = delete;
   GamePackages &operator=(const GamePackages &) = delete;

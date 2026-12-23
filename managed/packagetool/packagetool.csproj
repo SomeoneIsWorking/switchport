@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../packages/GamePackages.cs" />
+    <Compile Include="../packages/PackageSurvey.cs" />
     <Compile Include="*.cs" />
     <ProjectReference Include="../../external/libhac/src/LibHac/LibHac.csproj" />
   </ItemGroup>

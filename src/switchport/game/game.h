@@ -15,7 +15,8 @@
 namespace switchport {
 
 struct GameOptions {
-  std::filesystem::path key_folder;
+  /// The console's prod.keys.
+  std::filesystem::path key_file;
   std::vector<std::filesystem::path> packages;
   std::filesystem::path save_folder;
   std::string language = "en-US";

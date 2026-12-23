@@ -48,7 +48,7 @@ std::string read_version(const loader::GamePackages &packages) {
 } // namespace
 
 Game::Game(const GameOptions &options, input::ControllerSource &controllers, const host::Window *window)
-    : packages_(options.key_folder, options.packages) {
+    : packages_(options.key_file, options.packages) {
   const auto metadata_file = packages_.read_file("main.npdm");
   if (!metadata_file) {
     throw std::runtime_error("the packages have no program metadata");

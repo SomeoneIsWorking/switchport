@@ -183,6 +183,8 @@ bool Controllers::has_console_letters() const {
 
 void Controllers::update() {
   const std::lock_guard lock(mutex_);
+  // The window's events do this too, but a run by tools may have no window.
+  SDL_UpdateGamepads();
   follow_connections();
   states_ = {};
   for (std::size_t player = 0; player < pads_.size(); ++player) {

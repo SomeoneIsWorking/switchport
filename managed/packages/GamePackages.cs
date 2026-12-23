@@ -27,10 +27,28 @@ internal sealed class GamePackages
     public SortedDictionary<int, Nca> AddOns { get; } = [];
     public ulong ProgramId => Program!.Header.TitleId;
 
-    public GamePackages(string keyFolder, IEnumerable<string> files)
+    /// <summary>Reads the console's keys, and the title keys when a title.keys is beside them.</summary>
+    public static KeySet ReadKeys(string keyFile)
     {
-        string titleKeys = Path.Combine(keyFolder, "title.keys");
-        _keys = ExternalKeyReader.ReadKeyFile(Path.Combine(keyFolder, "prod.keys"), File.Exists(titleKeys) ? titleKeys : null);
+        string titleKeys = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(keyFile))!, "title.keys");
+        return ExternalKeyReader.ReadKeyFile(keyFile, File.Exists(titleKeys) ? titleKeys : null);
+    }
+
+    public static IFileSystem OpenPartition(KeySet keys, IStorage storage, PackageForm form)
+    {
+        if (form == PackageForm.Card)
+        {
+            return new Xci(keys, storage).OpenPartition(XciPartitionType.Secure);
+        }
+
+        PartitionFileSystem partition = new();
+        partition.Initialize(storage).ThrowIfFailure();
+        return partition;
+    }
+
+    public GamePackages(string keyFile, IEnumerable<string> files)
+    {
+        _keys = ReadKeys(keyFile);
 
         foreach (string file in files)
         {
@@ -42,17 +60,14 @@ internal sealed class GamePackages
 
     private void Add(string file)
     {
-        LocalStorage storage = new(file, FileAccess.Read);
+        PackageForm form = PackageSurvey.ReadForm(file);
 
-        if (Path.GetExtension(file).Equals(".xci", StringComparison.OrdinalIgnoreCase))
+        if (form == PackageForm.None)
         {
-            AddPartition(new Xci(_keys, storage).OpenPartition(XciPartitionType.Secure));
-            return;
+            throw new InvalidDataException($"{Path.GetFileName(file)} is neither an XCI nor an NSP");
         }
 
-        PartitionFileSystem partition = new();
-        partition.Initialize(storage).ThrowIfFailure();
-        AddPartition(partition);
+        AddPartition(OpenPartition(_keys, new LocalStorage(file, FileAccess.Read), form));
     }
 
     private void AddPartition(IFileSystem partition)

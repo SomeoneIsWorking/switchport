@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using LibHac.Common;
 using LibHac.Fs;
 using LibHac.Tools.Fs;
@@ -14,10 +15,22 @@ if (args.Length < 3 || args[0] is "--help" or "-h")
     Console.WriteLine("""
         packagetool: looks inside the player's packages, for maintainers.
 
-          packagetool list    <key folder> <package>...              content list and RomFS file list
-          packagetool exefs   <key folder> <out folder> <package>... writes the merged ExeFS and control data
-          packagetool extract <key folder> <out folder> <romfs glob> <package>...
+          packagetool list    <prod.keys> <package>...               content list and RomFS file list
+          packagetool survey  <prod.keys or ""> <package>...         what each file is and the titles it holds
+          packagetool exefs   <prod.keys> <out folder> <package>... writes the merged ExeFS and control data
+          packagetool extract <prod.keys> <out folder> <romfs glob> <package>...
         """);
+    return 0;
+}
+
+if (args[0] == "survey")
+{
+    foreach (string file in args[2..])
+    {
+        PackageSurvey survey = new(args[1], file);
+        Console.WriteLine($"{survey.Form} {string.Join(' ', survey.Titles.Select(title => title.ToString("X16")))} {Path.GetFileName(file)}");
+    }
+
     return 0;
 }
 

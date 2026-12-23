@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <stdexcept>
+#include <utility>
 
 extern "C" {
 // Exported by managed/packages.
 int spm_last_error(std::uint8_t *buffer, int capacity);
-std::intptr_t spm_packages_open(const char *key_folder, const char *files);
+std::intptr_t spm_packages_open(const char *key_file, const char *files);
+int spm_package_survey(const char *key_file, const char *file, int *form, std::uint64_t *titles, int capacity);
 std::uint64_t spm_packages_program_id(std::intptr_t packages);
 int spm_packages_add_ons(std::intptr_t packages, int *indices, int capacity);
 std::int64_t
@@ -22,6 +24,8 @@ namespace switchport::loader {
 namespace {
 
 inline constexpr std::int64_t kFileFailed = -2;
+/// More than a game with every add-on has.
+inline constexpr std::size_t kMostTitles = 256;
 
 [[noreturn]] void throw_last_error() {
   std::string message(1024, '\0');
@@ -40,12 +44,24 @@ std::uint32_t PackageStorage::read(std::int64_t offset, std::span<std::uint8_t> 
   return spm_storage_read(handle_, offset, destination.data(), static_cast<std::int64_t>(destination.size()));
 }
 
-GamePackages::GamePackages(const std::filesystem::path &key_folder, std::span<const std::filesystem::path> files) {
+PackageSurvey survey_package(const std::filesystem::path &key_file, const std::filesystem::path &file) {
+  int form = 0;
+  std::vector<std::uint64_t> titles(kMostTitles);
+  const int count = spm_package_survey(
+      key_file.string().c_str(), file.string().c_str(), &form, titles.data(), static_cast<int>(titles.size()));
+  if (count < 0) {
+    throw_last_error();
+  }
+  titles.resize(std::min(static_cast<std::size_t>(count), titles.size()));
+  return {.form = static_cast<PackageSurvey::Form>(form), .titles = std::move(titles)};
+}
+
+GamePackages::GamePackages(const std::filesystem::path &key_file, std::span<const std::filesystem::path> files) {
   std::string list;
   for (const std::filesystem::path &file : files) {
     list += file.string() + '\n';
   }
-  handle_ = spm_packages_open(key_folder.string().c_str(), list.c_str());
+  handle_ = spm_packages_open(key_file.string().c_str(), list.c_str());
   if (handle_ == 0) {
     throw_last_error();
   }

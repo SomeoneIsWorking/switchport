@@ -23,16 +23,37 @@ internal static unsafe class PackageExports
 
     /// <summary>Opens the packages named in a newline-separated list. Returns 0 on failure.</summary>
     [UnmanagedCallersOnly(EntryPoint = "spm_packages_open")]
-    public static nint Open(byte* keyFolder, byte* files)
+    public static nint Open(byte* keyFile, byte* files)
     {
         try
         {
-            return Interop.Handle(new GamePackages(Interop.Text(keyFolder), Interop.Text(files).Split('\n', StringSplitOptions.RemoveEmptyEntries)));
+            return Interop.Handle(new GamePackages(Interop.Text(keyFile), Interop.Text(files).Split('\n', StringSplitOptions.RemoveEmptyEntries)));
         }
         catch (Exception error)
         {
             Interop.Fail(error);
             return 0;
+        }
+    }
+
+    /// <summary>
+    /// Writes a file's form and the titles it holds; returns how many there are, or -1 on failure. The key file may be empty.
+    /// </summary>
+    [UnmanagedCallersOnly(EntryPoint = "spm_package_survey")]
+    public static int Survey(byte* keyFile, byte* file, PackageForm* form, ulong* titles, int capacity)
+    {
+        try
+        {
+            PackageSurvey survey = new(Interop.Text(keyFile), Interop.Text(file));
+            *form = survey.Form;
+            ulong[] found = [.. survey.Titles];
+            found.AsSpan(0, Math.Min(found.Length, capacity)).CopyTo(new Span<ulong>(titles, capacity));
+            return found.Length;
+        }
+        catch (Exception error)
+        {
+            Interop.Fail(error);
+            return -1;
         }
     }
 
