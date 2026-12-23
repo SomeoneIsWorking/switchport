@@ -12,6 +12,6 @@ Comparison baseline: the console's own system software and graphics driver, as a
 | S004 | NVN draws on Vulkan | partial | S003 | G001 | Sparks of Hope shows its start-up films, title screen and main menu, Peach's Castle and Beacon Beach, the story scene aboard the ship and a battle; what is missing is listed in nvn.md |
 | S005 | Sound | partial | S003 | G001 | audout:u plays and returns buffers without a device; the renderer, Opus and real output are unproven |
 | S006 | Controllers and keyboard | missing | S003 | G001 | Written (`input/controllers.h`), not tried yet |
-| S009 | A window | missing | S004 | G001 | Written (`host/window.h`), not tried yet |
+| S009 | A window | verified | S004 | G001 | Sparks of Hope in a headless Gamescope: opens, F11 to full screen, closes (`host/window.h`) |
 | S007 | Saves | partial | S003 | G001 | Sparks of Hope writes a save and lists it at the next start; loads it; an interrupted write is untried |
 | S008 | Windows | missing | S004 | G001 | |
