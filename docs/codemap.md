@@ -7,7 +7,6 @@ Dependencies point down this list: a module uses only those below it.
 | `src/switchport/game` | One game put together: packages, modules, system | `game/game.h` |
 | `src/switchport/services` | The system services a game talks to; `sound` is audren:u and audout:u, `opus` is hwopus, `internet` the socket and account-network services, `guest_log` the game's own log lines | `services/system.h` |
 | `src/switchport/nvn` | NVN on Vulkan: objects, command recording, translation of state and shaders, presentation | `nvn/driver.h`, [nvn.md](nvn.md) |
-| `cmake/GuestSymbols.cmake` | A title's named guest addresses as constants, from its decomp's symbol map |
 | `src/switchport/audio` | Mixing what the audio services play, and the output device | `audio/output.h` |
 | `src/switchport/input` | Host controllers and keyboard as console controllers | `input/controllers.h` |
 | `src/switchport/host` | The window, its events and the surface pictures appear on | `host/window.h` |
