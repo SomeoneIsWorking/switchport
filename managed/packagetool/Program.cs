@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using LibHac.Common;
 using LibHac.Fs;
+using LibHac.Fs.Fsa;
 using LibHac.Tools.Fs;
 using LibHac.Tools.FsSystem;
 using LibHac.Tools.FsSystem.NcaUtils;
@@ -51,26 +52,36 @@ if (list)
     return 0;
 }
 
-Directory.CreateDirectory(args[2]);
-
 if (args[0] == "exefs")
 {
-    game.OpenExecutables().Extract(Path.Combine(args[2], "exefs"));
-    game.Control!.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.None).Extract(Path.Combine(args[2], "control"));
+    WriteFiles(game.OpenExecutables(), "*", Path.Combine(args[2], "exefs"));
+    WriteFiles(game.Control!.OpenFileSystem(NcaSectionType.Data, IntegrityCheckLevel.None), "*", Path.Combine(args[2], "control"));
 }
 else
 {
     using RomFsFileSystem romFs = new(game.OpenRomFs());
 
-    foreach (DirectoryEntryEx entry in romFs.EnumerateEntries("/", args[3], SearchOptions.RecurseSubdirectories))
+    WriteFiles(romFs, args[3], args[2]);
+}
+
+return 0;
+
+static void WriteFiles(IFileSystem files, string names, string folder)
+{
+    Directory.CreateDirectory(folder);
+
+    foreach (DirectoryEntryEx entry in files.EnumerateEntries("/", names, SearchOptions.RecurseSubdirectories))
     {
-        using LibHac.Common.UniqueRef<LibHac.Fs.Fsa.IFile> file = new();
-        romFs.OpenFile(ref file.Ref, entry.FullPath.ToU8Span(), OpenMode.Read).ThrowIfFailure();
-        string target = Path.Combine(args[2], entry.Name);
+        if (entry.Type != DirectoryEntryType.File)
+        {
+            continue;
+        }
+
+        using UniqueRef<IFile> file = new();
+        files.OpenFile(ref file.Ref, entry.FullPath.ToU8Span(), OpenMode.Read).ThrowIfFailure();
+        string target = Path.Combine(folder, entry.Name);
         using FileStream output = File.Create(target);
         file.Get.AsStream().CopyTo(output);
         Console.WriteLine(target);
     }
 }
-
-return 0;
