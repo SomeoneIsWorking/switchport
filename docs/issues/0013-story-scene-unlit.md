@@ -21,3 +21,8 @@ Checked in a run: the picture of the occlusion has values around 247 of 255 wher
 Still open: the scene stays dark. The picture before tone mapping has a median brightness of 0.003, so the lamps add
 nothing. The lighting shader (`ebc269bd9e819d14`) reads the lamps from two buffer textures, one entry per 64x64 tile and
 80 bytes per lamp. Beacon Beach, outdoors, looks much closer to right.
+
+Ruled out from a recorded frame: the tile list (91% of the sampled pixels lie in its depth range), the lamps' zone mask
+and position, the shadow map of the first lamp. Left: the shadow comparison and the lamps' falloff. `/draws` now lists
+uniform and texel buffers as raw words and the samplers' comparison, and `/texture` returns the stencil values after the
+depth, so that the shader can be worked out for one pixel.

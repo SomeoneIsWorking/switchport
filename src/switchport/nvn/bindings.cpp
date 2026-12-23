@@ -340,7 +340,7 @@ void Bindings::describe_uniform(const Stage &stage,
                 slot,
                 range.address,
                 range.size,
-                words(pools_, range, 20));
+                words(pools_, range, 512));
   }
   write_buffer(set, resource.binding, range.address, clamp(range.address, std::min(range.size, kLargestUniform)));
 }
@@ -455,12 +455,14 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
               static_cast<std::uint32_t>(what.shape.format),
               static_cast<std::uint32_t>(texture->view.set),
               sampler == nullptr ? std::string("missing")
-                                 : std::format("min {} mag {} levels {}..{} anisotropy {}",
+                                 : std::format("min {} mag {} levels {}..{} anisotropy {} compare {}/{}",
                                                static_cast<int>(sampler->state.min_filter),
                                                static_cast<int>(sampler->state.mag_filter),
                                                sampler->state.min_lod,
                                                sampler->state.max_lod,
-                                               sampler->state.anisotropy));
+                                               sampler->state.anisotropy,
+                                               static_cast<int>(sampler->state.compare_mode),
+                                               static_cast<int>(sampler->state.compare_function)));
   const Image &image = images_.use(what, ImageStore::Intent::Read);
   CachedDescriptor &cached = cache_[handle];
   const std::uint32_t bytes = layout_.descriptor_bytes(resource.binding);

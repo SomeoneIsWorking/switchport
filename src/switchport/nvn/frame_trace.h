@@ -39,7 +39,7 @@ private:
   std::optional<std::string> finished_;
 };
 
-/// The first words of a range, as numbers where they look like numbers and in hexadecimal otherwise.
+/// The first words of a range: hexadecimal, except that up to 64 of them show as numbers where they look like numbers.
 [[nodiscard]] std::string words(const PoolStore &pools, const NVNbufferRange &range, std::size_t count);
 
 } // namespace switchport::nvn

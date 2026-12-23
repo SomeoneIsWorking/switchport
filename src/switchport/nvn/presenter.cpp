@@ -105,9 +105,13 @@ void Presenter::record_texture(std::uint64_t storage) {
     return;
   }
   const FormatInfo &format = renderer_.images().held_format(image->textures.front()->shape.format);
-  const std::size_t bytes = std::size_t{(image->extent.width + format.block_width - 1U) / format.block_width} *
+  const std::size_t plane = std::size_t{(image->extent.width + format.block_width - 1U) / format.block_width} *
                             ((image->extent.height + format.block_height - 1U) / format.block_height) *
                             format.block_bytes;
+  // The stencil values follow the depth.
+  const std::size_t stencil = format.has_stencil ? std::size_t{image->extent.width} * image->extent.height : 0;
+  const std::size_t depth = format.vulkan == VK_FORMAT_D32_SFLOAT_S8_UINT ? stencil * 4 : plane;
+  const std::size_t bytes = depth + stencil;
   GpuStream &stream = renderer_.stream();
   const Transient copy = stream.readback().take(bytes, 256);
   const VkImageAspectFlags aspect = format.is_depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
@@ -119,6 +123,12 @@ void Presenter::record_texture(std::uint64_t storage) {
       .imageOffset = {},
       .imageExtent = {.width = image->extent.width, .height = image->extent.height, .depth = 1}};
   vkCmdCopyImageToBuffer(stream.commands(), image->handle, VK_IMAGE_LAYOUT_GENERAL, copy.buffer, 1, &region);
+  if (stencil != 0) {
+    VkBufferImageCopy second = region;
+    second.bufferOffset += depth;
+    second.imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+    vkCmdCopyImageToBuffer(stream.commands(), image->handle, VK_IMAGE_LAYOUT_GENERAL, copy.buffer, 1, &second);
+  }
   image->used = stream.ticket();
   stream.on_finished([this,
                       copy,
