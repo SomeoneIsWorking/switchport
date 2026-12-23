@@ -7,11 +7,16 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 if(NOT TARGET lucent::lucent)
-  set(SWITCHPORT_LUCENT_DIR "" CACHE PATH "Lucent checkout")
-  if(NOT SWITCHPORT_LUCENT_DIR)
-    message(FATAL_ERROR "set -DSWITCHPORT_LUCENT_DIR=<lucent>")
+  set(SWITCHPORT_LUCENT_DIR "" CACHE PATH "Lucent checkout; empty fetches the pinned revision")
+  if(SWITCHPORT_LUCENT_DIR)
+    add_subdirectory("${SWITCHPORT_LUCENT_DIR}" "${CMAKE_BINARY_DIR}/lucent" EXCLUDE_FROM_ALL)
+  else()
+    include(FetchContent)
+    FetchContent_Declare(lucent
+      GIT_REPOSITORY https://github.com/SomeoneIsWorking/lucent.git
+      GIT_TAG fb9066ce3d151653c7a25379f2f4ae5ba1eff403)
+    FetchContent_MakeAvailable(lucent)
   endif()
-  add_subdirectory("${SWITCHPORT_LUCENT_DIR}" "${CMAKE_BINARY_DIR}/lucent" EXCLUDE_FROM_ALL)
 endif()
 
 # dynarmic looks for Boost's headers through CMake's own module.

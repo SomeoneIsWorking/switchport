@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 
 namespace switchport::host {
 
@@ -36,5 +37,8 @@ private:
   class Surface;
   std::unique_ptr<Surface> surface_;
 };
+
+/// Tells the player why the program cannot go on; returns once they close the message.
+void show_error(std::string_view title, std::string_view message);
 
 } // namespace switchport::host

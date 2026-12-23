@@ -5,6 +5,8 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
+#include <lucent/log.h>
+
 #include <atomic>
 #include <stdexcept>
 
@@ -123,6 +125,14 @@ bool Window::update() {
     surface_->handle(event);
   }
   return open;
+}
+
+void show_error(std::string_view title, std::string_view message) {
+  const std::string heading(title);
+  const std::string text(message);
+  if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, heading.c_str(), text.c_str(), nullptr)) {
+    lucent::error("window", "the message cannot be shown: {}", SDL_GetError());
+  }
 }
 
 } // namespace switchport::host
