@@ -3,6 +3,7 @@
 #include "switchport/nvn/astc_decoder.h"
 #include "switchport/nvn/gpu_stream.h"
 #include "switchport/nvn/pools.h"
+#include "switchport/nvn/redrawn_pictures.h"
 #include "switchport/nvn/texture_layout.h"
 
 #include <atomic>
@@ -87,6 +88,9 @@ struct Image {
   std::uint64_t last_write = 0;
   std::uint64_t shown_write = 0;
   bool in_main = false;
+  /// Set when the port draws on this picture, with the revision the texels show.
+  const RedrawnPicture *redrawn = nullptr;
+  std::uint32_t redrawn_revision = 0;
   std::vector<std::pair<ViewKey, VkImageView>> views;
   std::vector<TextureInfo *> textures;
 };
@@ -121,14 +125,22 @@ public:
   Image &use(TextureInfo &texture, Intent intent, bool as_storage = false);
   [[nodiscard]] ResolvedView view(TextureInfo &texture, const TextureViewRecord &view, ViewUse use);
 
-  /// The format of a texture's image: plain RGBA for ASTC where the graphics card has none.
+  [[nodiscard]] RedrawnPictures &redrawn() {
+    return redrawn_;
+  }
+
+  /// The format of a texture's image: plain RGBA for ASTC where the graphics card has none or the port redraws.
   [[nodiscard]] const FormatInfo &held_format(NVNformat format) const;
   [[nodiscard]] bool is_unpacked(NVNformat format) const {
     return &held_format(format) != &format_info(format);
   }
   /// The picture made of rows of ASTC blocks, ready for a copy to its image; rows of blocks are `row_bytes` apart.
-  Transient unpack(
-      NVNformat format, const std::uint8_t *blocks, std::size_t row_bytes, std::size_t slice_bytes, VkExtent3D extent);
+  Transient unpack(NVNformat format,
+                   const std::uint8_t *blocks,
+                   std::size_t row_bytes,
+                   std::size_t slice_bytes,
+                   VkExtent3D extent,
+                   const RedrawnPicture *redrawn = nullptr);
 
   /// Records what has to follow the batch's own commands: texels the program will read.
   void finish_batch();
@@ -179,6 +191,7 @@ private:
   PoolStore &pools_;
   std::function<void()> leave_rendering_;
   AstcDecoder astc_;
+  RedrawnPictures redrawn_;
   std::vector<std::uint8_t> blocks_;
   std::vector<std::uint8_t> texels_;
 

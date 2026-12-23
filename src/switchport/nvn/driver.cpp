@@ -103,6 +103,10 @@ Driver::Driver(kernel::Process &process,
     : parts_(std::make_unique<Parts>(process, find_export, surface, shader_folder)) {}
 Driver::~Driver() = default;
 
+RedrawnPictures &Driver::redrawn() {
+  return parts_->renderer.images().redrawn();
+}
+
 std::optional<Frame> Driver::capture(std::chrono::milliseconds timeout) {
   return parts_->presenter.capture(timeout);
 }

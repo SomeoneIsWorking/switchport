@@ -26,7 +26,7 @@ bool start_video() {
 
 class Window::Surface final : public PictureSurface {
 public:
-  explicit Surface(const WindowOptions &options) : hidden_(options.hidden) {
+  explicit Surface(const WindowOptions &options) : hidden_(options.hidden), fullscreen_(options.fullscreen) {
     if (!start_video()) {
       throw std::runtime_error(std::string("no display: ") + SDL_GetError());
     }
@@ -79,11 +79,21 @@ public:
     case SDL_EVENT_KEY_DOWN:
       if (!event.key.repeat && (event.key.scancode == SDL_SCANCODE_F11 ||
                                 (event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT) != 0))) {
-        SDL_SetWindowFullscreen(window_, (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) == 0);
+        set_fullscreen(!fullscreen_);
       }
       break;
     default:
       break;
+    }
+  }
+
+  [[nodiscard]] bool fullscreen() const {
+    return fullscreen_;
+  }
+  void set_fullscreen(bool fullscreen) {
+    if (fullscreen != fullscreen_) {
+      fullscreen_ = fullscreen;
+      SDL_SetWindowFullscreen(window_, fullscreen);
     }
   }
 
@@ -96,6 +106,7 @@ private:
   }
 
   bool hidden_;
+  bool fullscreen_;
   SDL_Window *window_ = nullptr;
   std::atomic<Size> size_{};
 };
@@ -113,6 +124,14 @@ Window::~Window() = default;
 
 const PictureSurface &Window::surface() const {
   return *surface_;
+}
+
+bool Window::fullscreen() const {
+  return surface_->fullscreen();
+}
+
+void Window::set_fullscreen(bool fullscreen) {
+  surface_->set_fullscreen(fullscreen);
 }
 
 bool Window::update() {

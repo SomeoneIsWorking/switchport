@@ -2,6 +2,7 @@
 
 #include "switchport/kernel/process.h"
 #include "switchport/nvn/frame.h"
+#include "switchport/nvn/redrawn_pictures.h"
 
 #include <chrono>
 #include <cstdint>
@@ -35,6 +36,8 @@ public:
   Driver(const Driver &) = delete;
   Driver &operator=(const Driver &) = delete;
 
+  /// Pictures of the program the port draws on.
+  [[nodiscard]] RedrawnPictures &redrawn();
   /// The next picture the program presents.
   [[nodiscard]] std::optional<Frame> capture(std::chrono::milliseconds timeout);
   /// Texels at a place in the program's memory, as the graphics card has them at a place in the frame.

@@ -11,7 +11,7 @@ Comparison baseline: the console's own system software and graphics driver, as a
 | S003 | A game starts: modules, threads, services | partial | S002 | G001 | Sparks of Hope plays through its opening and first planet's start, there with threads on all four cores; no other title tried |
 | S004 | NVN draws on Vulkan | partial | S003 | G001 | Sparks of Hope shows its start-up films, title screen and main menu, Peach's Castle and Beacon Beach, the story scene aboard the ship and a battle; what is missing is listed in nvn.md |
 | S005 | Sound | partial | S003 | G001 | Sparks of Hope: audout:u to a real device without gaps, and Opus; the renderer's own voices are unproven |
-| S006 | Controllers and keyboard | partial | S003 | G001 | Sparks of Hope played with the keyboard; a controller is not tried yet |
+| S006 | Controllers and keyboard | partial | S003 | G001 | Sparks of Hope played with the keyboard; the four right buttons go by place; a controller is not tried yet |
 | S009 | A window | verified | S004 | G001 | Sparks of Hope in a headless Gamescope: opens, F11 to full screen, closes, and says why it cannot start (`host/window.h`) |
 | S007 | Saves | partial | S003 | G001 | Sparks of Hope writes a save and lists it at the next start; loads it; an interrupted write is untried |
 | S008 | Windows | missing | S004 | G001 | |

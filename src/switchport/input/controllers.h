@@ -12,13 +12,19 @@ struct SDL_Gamepad;
 namespace switchport::input {
 
 /// The host's controllers, one player each in the order they were plugged in, and the keyboard for the first player.
-/// Buttons go by what is printed on them, so the prompt for A means the A button on an Xbox controller too.
+/// The four buttons on the right go by their place, as on the console: the program's A is the right one, whatever is
+/// printed on it.
 class Controllers final : public ControllerSource {
 public:
   Controllers();
   ~Controllers() override;
   Controllers(const Controllers &) = delete;
   Controllers &operator=(const Controllers &) = delete;
+
+  /// Swaps the program's A and B, so the bottom button is A.
+  void set_bottom_is_a(bool bottom_is_a);
+  /// The first controller has the console's own letters on its buttons.
+  [[nodiscard]] bool has_console_letters() const;
 
   /// On the main thread, after the window handled its events.
   void update();
@@ -38,9 +44,10 @@ private:
 
   void follow_connections();
 
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   std::vector<Pad> pads_;
   ControllerStates states_{};
+  bool bottom_is_a_ = false;
 };
 
 } // namespace switchport::input

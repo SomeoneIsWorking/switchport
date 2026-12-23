@@ -20,6 +20,10 @@ struct ButtonMapping {
   Button to;
 };
 constexpr std::array kButtons = {
+    ButtonMapping{SDL_GAMEPAD_BUTTON_EAST, kA},
+    ButtonMapping{SDL_GAMEPAD_BUTTON_SOUTH, kB},
+    ButtonMapping{SDL_GAMEPAD_BUTTON_NORTH, kX},
+    ButtonMapping{SDL_GAMEPAD_BUTTON_WEST, kY},
     ButtonMapping{SDL_GAMEPAD_BUTTON_LEFT_STICK, kStickL},
     ButtonMapping{SDL_GAMEPAD_BUTTON_RIGHT_STICK, kStickR},
     ButtonMapping{SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, kL},
@@ -57,44 +61,21 @@ constexpr std::array kKeys = {
     KeyMapping{SDL_SCANCODE_DOWN, kDown},
 };
 
-Button face_button(SDL_Gamepad *gamepad, SDL_GamepadButton button) {
-  switch (SDL_GetGamepadButtonLabel(gamepad, button)) {
-  case SDL_GAMEPAD_BUTTON_LABEL_A:
-  case SDL_GAMEPAD_BUTTON_LABEL_CROSS:
-    return kA;
-  case SDL_GAMEPAD_BUTTON_LABEL_B:
-  case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE:
-    return kB;
-  case SDL_GAMEPAD_BUTTON_LABEL_X:
-  case SDL_GAMEPAD_BUTTON_LABEL_SQUARE:
-    return kX;
-  case SDL_GAMEPAD_BUTTON_LABEL_Y:
-  case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE:
-    return kY;
-  default:
-    break;
-  }
-  // Without labels, as an Xbox controller has them.
-  return button == SDL_GAMEPAD_BUTTON_SOUTH  ? kA
-         : button == SDL_GAMEPAD_BUTTON_EAST ? kB
-         : button == SDL_GAMEPAD_BUTTON_WEST ? kX
-                                             : kY;
-}
-
 Stick read_stick(SDL_Gamepad *gamepad, SDL_GamepadAxis x, SDL_GamepadAxis y) {
   // SDL counts downwards.
   return {.x = std::max<std::int32_t>(SDL_GetGamepadAxis(gamepad, x), -kStickRange),
           .y = std::min<std::int32_t>(-SDL_GetGamepadAxis(gamepad, y), kStickRange)};
 }
 
-ControllerState read_gamepad(SDL_Gamepad *gamepad) {
+ControllerState read_gamepad(SDL_Gamepad *gamepad, bool bottom_is_a) {
   ControllerState state{.connected = true};
-  for (const SDL_GamepadButton button :
-       {SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH}) {
-    state.buttons |= SDL_GetGamepadButton(gamepad, button) ? face_button(gamepad, button) : 0U;
-  }
   for (const ButtonMapping &mapping : kButtons) {
     state.buttons |= SDL_GetGamepadButton(gamepad, mapping.from) ? mapping.to : 0U;
+  }
+  if (bottom_is_a) {
+    const bool a = (state.buttons & kA) != 0;
+    const bool b = (state.buttons & kB) != 0;
+    state.buttons = (state.buttons & ~(std::uint64_t{kA} | std::uint64_t{kB})) | (a ? kB : 0U) | (b ? kA : 0U);
   }
   state.buttons |= SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > kTriggerPressed ? kZL : 0U;
   state.buttons |= SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > kTriggerPressed ? kZR : 0U;
@@ -179,12 +160,33 @@ void Controllers::follow_connections() {
   }
 }
 
+void Controllers::set_bottom_is_a(bool bottom_is_a) {
+  const std::lock_guard lock(mutex_);
+  bottom_is_a_ = bottom_is_a;
+}
+
+bool Controllers::has_console_letters() const {
+  const std::lock_guard lock(mutex_);
+  if (pads_.empty()) {
+    return false;
+  }
+  switch (SDL_GetGamepadType(pads_.front().gamepad.get())) {
+  case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+  case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+  case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+  case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+    return true;
+  default:
+    return false;
+  }
+}
+
 void Controllers::update() {
   const std::lock_guard lock(mutex_);
   follow_connections();
   states_ = {};
   for (std::size_t player = 0; player < pads_.size(); ++player) {
-    states_.at(player) = read_gamepad(pads_.at(player).gamepad.get());
+    states_.at(player) = read_gamepad(pads_.at(player).gamepad.get(), bottom_is_a_);
   }
   states_[0].connected = true;
   add_keyboard(states_[0]);

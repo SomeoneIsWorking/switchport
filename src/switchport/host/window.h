@@ -32,6 +32,9 @@ public:
   /// Handles what happened since the last call; false once the player closed the window.
   [[nodiscard]] bool update();
   [[nodiscard]] const PictureSurface &surface() const;
+  /// Full screen or a window, as last asked for here or with F11 or Alt+Enter.
+  [[nodiscard]] bool fullscreen() const;
+  void set_fullscreen(bool fullscreen);
 
 private:
   class Surface;

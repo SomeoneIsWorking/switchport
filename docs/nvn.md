@@ -29,6 +29,8 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 - Descriptor pools hold this driver's own 32 bytes in each slot of the guest's memory.
 
 - ASTC is decoded to RGBA8 on the processor (`nvn/astc_decoder.h`) where the graphics card has none.
+- A port can draw on ASTC pictures it knows by content (`nvn/redrawn_pictures.h`). Their format is then always decoded, and
+  `redraw()` uploads them again from the program's memory, so a change shows while the program runs.
 
 ## Looking inside
 

@@ -400,6 +400,7 @@ void ImageStore::upload(TextureInfo &texture, Image &image, const std::uint8_t *
     total += rows_of(level).slice_bytes * extent.depth * image.layers;
   }
   const bool unpacks = is_unpacked(texture.shape.format);
+  image.redrawn = nullptr;
   Transient staging;
   std::uint8_t *target = nullptr;
   if (unpacks) {
@@ -421,12 +422,18 @@ void ImageStore::upload(TextureInfo &texture, Image &image, const std::uint8_t *
     regions[level].bufferOffset += staging.offset;
   }
   if (unpacks) {
+    image.redrawn_revision = redrawn_.revision();
+    image.redrawn = redrawn_.find(format, image.extent.width, image.extent.height, {target, rows_of(0).slice_bytes});
     for (std::uint32_t level = 0; level < image.levels; ++level) {
       VkExtent3D extent = texture.shape.extent(level);
       extent.depth *= image.layers;
       const TextureLayout::Rows rows = rows_of(level);
-      const Transient texels_of_level =
-          unpack(texture.shape.format, target + regions[level].bufferOffset, rows.row_bytes, rows.slice_bytes, extent);
+      const Transient texels_of_level = unpack(texture.shape.format,
+                                               target + regions[level].bufferOffset,
+                                               rows.row_bytes,
+                                               rows.slice_bytes,
+                                               extent,
+                                               image.redrawn);
       regions[level].bufferOffset = texels_of_level.offset;
       vkCmdCopyBufferToImage(
           commands_for(image), texels_of_level.buffer, image.handle, VK_IMAGE_LAYOUT_GENERAL, 1, &regions[level]);
@@ -444,14 +451,19 @@ void ImageStore::upload(TextureInfo &texture, Image &image, const std::uint8_t *
 const FormatInfo &ImageStore::held_format(NVNformat format) const {
   const FormatInfo &own = format_info(format);
   if (!AstcDecoder::is_astc(own) ||
-      (device_.format_properties(own.vulkan).optimalTilingFeatures & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT) != 0) {
+      (!redrawn_.has(own) &&
+       (device_.format_properties(own.vulkan).optimalTilingFeatures & VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT) != 0)) {
     return own;
   }
   return format_info(format >= NVN_FORMAT_RGBA_ASTC_4x4_SRGB ? NVN_FORMAT_RGBA8_SRGB : NVN_FORMAT_RGBA8);
 }
 
-Transient ImageStore::unpack(
-    NVNformat format, const std::uint8_t *blocks, std::size_t row_bytes, std::size_t slice_bytes, VkExtent3D extent) {
+Transient ImageStore::unpack(NVNformat format,
+                             const std::uint8_t *blocks,
+                             std::size_t row_bytes,
+                             std::size_t slice_bytes,
+                             VkExtent3D extent,
+                             const RedrawnPicture *redrawn) {
   constexpr std::size_t kTexelBytes = 4;
   const FormatInfo &from = format_info(format);
   const std::size_t picture = std::size_t{extent.width} * extent.height * kTexelBytes;
@@ -471,6 +483,9 @@ Transient ImageStore::unpack(
       source = gathered.data();
     }
     astc_.decode(from, source, extent.width, extent.height, texels_.data());
+    if (redrawn != nullptr) {
+      redrawn->redraw(texels_, extent.width, extent.height);
+    }
     std::memcpy(target.data + slice * picture, texels_.data(), picture);
   }
   return target;
@@ -492,7 +507,8 @@ void ImageStore::refresh(TextureInfo &texture, Image &image) {
   const std::uint32_t revision = texture.revision;
   const bool fresh = image.used == 0 && image.content == 0;
   const bool may_change = may_differ(*pool, texture, image);
-  if (!fresh && texture.seen_revision == revision && !may_change) {
+  const bool outdated = image.redrawn != nullptr && image.redrawn_revision != redrawn_.revision();
+  if (!fresh && texture.seen_revision == revision && !may_change && !outdated) {
     return;
   }
   texture.seen_revision = revision;
@@ -512,7 +528,7 @@ void ImageStore::refresh(TextureInfo &texture, Image &image) {
   }
   const std::uint8_t *texels = pools_.gather(*pool, offset, size, scratch_);
   const std::uint64_t content = content_hash(texels, size) | 1;
-  if (content == image.content) {
+  if (content == image.content && !outdated) {
     return;
   }
   if (!fresh) {

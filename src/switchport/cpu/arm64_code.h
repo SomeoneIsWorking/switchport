@@ -31,6 +31,11 @@ constexpr std::uint32_t move(std::uint32_t to, std::uint16_t value) {
   return 0x52800000U | static_cast<std::uint32_t>(value) << 5U | to;
 }
 
+/// movk x<to>, #value, lsl #32
+constexpr std::uint32_t move_upper(std::uint32_t to, std::uint16_t value) {
+  return 0xF2C00000U | static_cast<std::uint32_t>(value) << 5U | to;
+}
+
 inline constexpr std::uint32_t kNoOperation = 0xD503201F;
 
 } // namespace switchport::cpu::arm64
