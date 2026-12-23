@@ -345,6 +345,21 @@ void Bindings::describe_uniform(const Stage &stage,
   write_buffer(set, resource.binding, range.address, clamp(range.address, std::min(range.size, kLargestUniform)));
 }
 
+void Bindings::trace_buffer(std::string_view kind,
+                            const ShaderResource &resource,
+                            VkDeviceAddress address,
+                            std::uint64_t size) {
+  constexpr std::size_t kWords = 2048;
+  if (trace_.on()) {
+    trace_.line("    {} {} at {:#x}+{:#x}: {}",
+                kind,
+                resource.binding,
+                address,
+                size,
+                words(pools_, NVNbufferRange{.address = address, .size = size}, kWords));
+  }
+}
+
 void Bindings::describe_storage(const Stage &stage,
                                 const ShaderResource &resource,
                                 NVNshaderStage which,
@@ -364,6 +379,7 @@ void Bindings::describe_storage(const Stage &stage,
       range.size = clamp(range.address, device_.limits().maxStorageBufferRange);
     }
   }
+  trace_buffer(resource.is_written ? "storage, written," : "storage", resource, range.address, range.size);
   // The shader adds what this takes off the address.
   const std::uint64_t excess = range.address % device_.limits().minStorageBufferOffsetAlignment;
   write_buffer(set, resource.binding, range.address - excess, range.size == 0 ? 0 : range.size + excess);
@@ -418,6 +434,7 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
                               .type = DescriptorLayout::type(resource.binding),
                               .data = {}};
   if (texture == nullptr || is_buffer != (texture->texture->shape.target == NVN_TEXTURE_TARGET_BUFFER)) {
+    trace_.line("    {} {} is not bound", is_buffer ? "texels" : "texture", resource.binding);
     write(set, resource.binding, info);
     return;
   }
@@ -425,6 +442,7 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
   if (is_buffer) {
     Pool *pool = what.pool;
     const VkDeviceAddress address = pool == nullptr ? 0 : pools_.address(*pool) + what.offset;
+    trace_buffer("texels", resource, address, clamp(address, what.layout.size()));
     write_buffer(
         set, resource.binding, address, clamp(address, what.layout.size()), format_info(format_of(*texture)).vulkan);
     return;
@@ -467,6 +485,7 @@ void Bindings::describe_image(const Stage &stage, const ShaderResource &resource
                               .type = DescriptorLayout::type(resource.binding),
                               .data = {}};
   if (texture == nullptr || is_buffer != (texture->texture->shape.target == NVN_TEXTURE_TARGET_BUFFER)) {
+    trace_.line("    {} {} is not bound", is_buffer ? "texels" : "texture", resource.binding);
     write(set, resource.binding, info);
     return;
   }
@@ -474,6 +493,7 @@ void Bindings::describe_image(const Stage &stage, const ShaderResource &resource
   if (is_buffer) {
     Pool *pool = what.pool;
     const VkDeviceAddress address = pool == nullptr ? 0 : pools_.address(*pool) + what.offset;
+    trace_buffer("texels", resource, address, clamp(address, what.layout.size()));
     write_buffer(
         set, resource.binding, address, clamp(address, what.layout.size()), format_info(format_of(*texture)).vulkan);
     return;
