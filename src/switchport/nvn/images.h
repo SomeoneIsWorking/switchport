@@ -81,6 +81,7 @@ struct Image {
   std::uint64_t returning = 0;
   std::uint64_t used = 0;
   std::uint64_t written = 0;
+  /// The frame, or the flushes, at which the program's memory was last looked at.
   std::uint64_t checked = 0;
   /// Where the last write by the GPU, and the last one these texels show, stand among all writes.
   std::uint64_t last_write = 0;
@@ -162,6 +163,8 @@ private:
   Image &create(TextureInfo &texture, bool as_storage);
   void make_storage(TextureInfo &texture, Image *&image);
   void destroy(Image &image);
+  /// The program may have written the storage since `image` last looked at it. Counts as a look.
+  bool may_differ(const Pool &pool, const TextureInfo &texture, Image &image) const;
   void refresh(TextureInfo &texture, Image &image);
   void upload(TextureInfo &texture, Image &image, const std::uint8_t *texels);
   void clear(Image &image);

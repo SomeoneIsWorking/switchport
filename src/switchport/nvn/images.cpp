@@ -476,19 +476,26 @@ Transient ImageStore::unpack(
   return target;
 }
 
+bool ImageStore::may_differ(const Pool &pool, const TextureInfo &texture, Image &image) const {
+  if (!pool.cpu_visible()) {
+    return false;
+  }
+  const std::uint64_t now = pool.flushes ? pool.flushes->of(texture.offset, texture.layout.size()) : frame_;
+  return std::exchange(image.checked, now) != now;
+}
+
 void ImageStore::refresh(TextureInfo &texture, Image &image) {
   Pool *pool = texture.pool;
-  const std::uint32_t revision = texture.revision;
-  const bool fresh = image.used == 0 && image.content == 0;
-  const bool may_change = pool != nullptr && pool->cpu_visible() && image.checked != frame_;
-  if (!fresh && texture.seen_revision == revision && !may_change) {
-    return;
-  }
   if (pool == nullptr || image.returning > stream_.finished()) {
     return;
   }
+  const std::uint32_t revision = texture.revision;
+  const bool fresh = image.used == 0 && image.content == 0;
+  const bool may_change = may_differ(*pool, texture, image);
+  if (!fresh && texture.seen_revision == revision && !may_change) {
+    return;
+  }
   texture.seen_revision = revision;
-  image.checked = frame_;
   const FormatInfo &format = format_info(texture.shape.format);
   const std::uint64_t offset = texture.offset;
   const std::uint64_t size = std::min(texture.layout.size(), pool->size - std::min(pool->size, offset));
@@ -725,6 +732,9 @@ void ImageStore::write_back(TextureInfo &texture, Image &image) {
       rows.data += slice * extent.depth;
     }
     image.content = content_hash(memory, texture.layout.size()) | 1;
+    if (texture.pool.load() != nullptr && texture.pool.load()->flushes) {
+      texture.pool.load()->flushes->note(texture.offset, texture.layout.size());
+    }
   });
 }
 

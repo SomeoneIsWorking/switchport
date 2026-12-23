@@ -1,5 +1,6 @@
 #pragma once
 
+#include "switchport/nvn/flush_counts.h"
 #include "switchport/nvn/gpu_device.h"
 #include "switchport/nvn/objects.h"
 
@@ -53,6 +54,9 @@ struct Pool {
   std::atomic<VkDeviceAddress> address{0};
   std::unique_ptr<SharedMemory> shared;
   GpuBuffer device;
+
+  /// Only for a pool in the CPU's cache: there the graphics card sees no write before the program flushed it.
+  std::optional<FlushCounts> flushes;
 
   /// Virtual pools: which physical pages are where.
   struct Mapping {

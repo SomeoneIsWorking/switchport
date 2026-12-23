@@ -107,6 +107,9 @@ Pool *PoolStore::create(std::uint8_t *memory, std::uint64_t size, std::uint32_t 
   pool->flags = flags;
   pool->identity =
       pool->is_virtual() ? next_virtual_identity_.fetch_add(size) : reinterpret_cast<std::uint64_t>(memory);
+  if (pool->cpu_visible() && (flags & NVN_MEMORY_POOL_FLAGS_CPU_CACHED) != 0) {
+    pool->flushes.emplace(size);
+  }
   Pool *result = pool.get();
   if (pool->cpu_visible() && (flags & NVN_MEMORY_POOL_FLAGS_PHYSICAL) == 0) {
     static_cast<void>(address(*result));

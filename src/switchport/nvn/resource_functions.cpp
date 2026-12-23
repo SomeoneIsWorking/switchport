@@ -30,6 +30,12 @@ Pool *pool_of(const NVNmemoryPool *pool) {
   return pool == nullptr ? nullptr : record<PoolRecord>(pool)->pool;
 }
 
+void note_flush(Pool &pool, std::int64_t offset, std::uint64_t size) {
+  if (pool.flushes) {
+    pool.flushes->note(static_cast<std::uint64_t>(offset), size);
+  }
+}
+
 void add_pools(Functions &f, DriverContext c) {
   f.add("nvnMemoryPoolBuilderSetDefaults", [](NVNmemoryPoolBuilder *builder) {
     NVNdevice *device = record<PoolBuilderRecord>(builder)->device;
@@ -98,7 +104,9 @@ void add_pools(Functions &f, DriverContext c) {
     }
     return kTrue;
   });
-  f.add("nvnMemoryPoolFlushMappedRange", [](const NVNmemoryPool *, std::int64_t, std::uint64_t) {});
+  f.add("nvnMemoryPoolFlushMappedRange", [](const NVNmemoryPool *pool, std::int64_t offset, std::uint64_t size) {
+    note_flush(*pool_of(pool), offset, size);
+  });
   f.add("nvnMemoryPoolInvalidateMappedRange", [](const NVNmemoryPool *, std::int64_t, std::uint64_t) {});
 }
 
@@ -164,7 +172,10 @@ void add_buffers(Functions &f, DriverContext c) {
   f.add("nvnBufferGetDebugID", [](const NVNbuffer *buffer) {
     return reinterpret_cast<std::uint64_t>(buffer);
   });
-  f.add("nvnBufferFlushMappedRange", [](const NVNbuffer *, std::int64_t, std::uint64_t) {});
+  f.add("nvnBufferFlushMappedRange", [](const NVNbuffer *buffer, std::int64_t offset, std::uint64_t size) {
+    const auto &from = *record<BufferRecord>(buffer);
+    note_flush(*from.host_pool, from.offset + offset, size);
+  });
   f.add("nvnBufferInvalidateMappedRange", [](const NVNbuffer *, std::int64_t, std::uint64_t) {});
 }
 

@@ -22,8 +22,8 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 | No CPU access | A buffer on the graphics card, filled from the guest memory at first use |
 | Virtual | Addresses only, with a table of what is mapped where |
 
-- A texture is a Vulkan image filled from its storage. Storage the CPU may write is compared by hash once a frame, at
-  the texture's first use. An image the GPU wrote goes back to storage at the end of the batch when the CPU may read it.
+- A texture is a Vulkan image filled from its storage. Before a use its storage is compared by hash when the program may have written
+  it: for a pool in the CPU's cache after a flush of that part (`nvn/flush_counts.h`), for one outside it once a frame. An image the GPU wrote goes back to storage at the end of the batch when the CPU may read it.
 - Textures of different formats or shapes at one storage have an image each. Before one is used it takes over the first
   level of the image written last, if both hold the same rows of bytes.
 - Descriptor pools hold this driver's own 32 bytes in each slot of the guest's memory.
