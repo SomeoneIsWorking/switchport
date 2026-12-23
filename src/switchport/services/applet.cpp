@@ -213,6 +213,7 @@ class SelfController final : public ipc::Service {
 public:
   SelfController() : Service("ISelfController") {
     on(0, "Exit", [](ipc::Request &request) {
+      lucent::info("applet", "the program asked to be closed");
       request.process.stop();
       return kSuccess;
     });

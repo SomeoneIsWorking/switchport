@@ -50,7 +50,7 @@ Process::Process(ProcessOptions options, ConnectPort connect_port)
   }
   next_stub_ = code.end() - kStubBytes;
   memory_.commit(next_stub_, kStubBytes, memory::Kind::Shared, memory::kRead | memory::kWrite);
-  last_data_page_ = next_stub_;
+  last_page_ = next_stub_;
   exception_context_ = memory_.thread_local_storage().base;
   memory_.commit(exception_context_, memory::kPageSize, memory::Kind::ThreadLocal, memory::kRead | memory::kWrite);
   next_tls_ = exception_context_ + memory::kPageSize;
@@ -83,10 +83,10 @@ void Process::write_code(std::uint64_t address, std::span<const std::uint32_t> c
   memory_.protect(page, memory::kPageSize * 2, permission);
 }
 
-std::uint64_t Process::add_data_page() {
-  last_data_page_ -= memory::kPageSize;
-  memory_.commit(last_data_page_, memory::kPageSize, memory::Kind::Shared, memory::kRead | memory::kWrite);
-  return last_data_page_;
+std::uint64_t Process::add_page() {
+  last_page_ -= memory::kPageSize;
+  memory_.commit(last_page_, memory::kPageSize, memory::Kind::Shared, memory::kRead | memory::kWrite);
+  return last_page_;
 }
 
 void Process::write_stub(std::uint64_t address, std::uint32_t index) {

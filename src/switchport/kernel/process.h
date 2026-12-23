@@ -70,8 +70,8 @@ public:
 
   /// Changes instructions of the program, before it starts.
   void write_code(std::uint64_t address, std::span<const std::uint32_t> code);
-  /// A zeroed page that the program's code can address relative to itself.
-  std::uint64_t add_data_page();
+  /// A zeroed page that the program's code can reach relative to itself, for data or for code from `write_code`.
+  std::uint64_t add_page();
 
   /// Logs the arguments each time the program reaches `address`, for maintainers. The instruction there must not be
   /// relative to its own address.
@@ -157,7 +157,7 @@ private:
   std::vector<Module> modules_;
   std::vector<HostEntry> host_functions_;
   std::uint64_t next_stub_ = 0;
-  std::uint64_t last_data_page_ = 0;
+  std::uint64_t last_page_ = 0;
   std::uint64_t exception_context_ = 0;
   std::uint64_t next_tls_ = 0;
   std::mutex threads_mutex_;

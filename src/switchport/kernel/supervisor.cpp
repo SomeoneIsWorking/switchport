@@ -642,6 +642,7 @@ constexpr std::array<Handler, 0x80> make_table() {
   table[0x05] = unmap_memory;
   table[0x06] = query_memory;
   table[0x07] = [](const Call &call) {
+    lucent::info("kernel", "the program ended itself");
     call.process.stop();
     call.core.stop();
   };
