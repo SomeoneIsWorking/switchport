@@ -6,6 +6,7 @@
 #include "switchport/memory/address_space.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -85,7 +86,8 @@ public:
 
   void start(std::uint64_t entry);
   /// Waits until the program ends or `stop` is called.
-  void wait();
+  /// True once the program ended; false when the time ran out first.
+  bool wait(std::chrono::milliseconds timeout);
   void stop();
   [[nodiscard]] bool stopping() const {
     return stopping_;

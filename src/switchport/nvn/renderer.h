@@ -57,10 +57,13 @@ public:
     std::uint64_t draws = 0;
     std::uint64_t dispatches = 0;
     std::uint64_t passes_cut_by_updates = 0;
+    std::uint64_t shader_translations = 0;
     std::uint64_t skipped_draws = 0;
   };
-  [[nodiscard]] const Counts &counts() const {
-    return counts_;
+  [[nodiscard]] Counts counts() const {
+    Counts counts = counts_;
+    counts.shader_translations = shaders_.translations();
+    return counts;
   }
 
 private:

@@ -2,6 +2,7 @@
 
 #include "switchport/nvn/frame.h"
 #include "switchport/nvn/renderer.h"
+#include "switchport/nvn/swapchain.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -15,7 +16,9 @@ namespace switchport::nvn {
 /// Times presented textures like the console's display and shows them.
 class Presenter {
 public:
-  explicit Presenter(Renderer &renderer) : renderer_(renderer) {}
+  /// `surface` is where pictures are shown, if anywhere.
+  Presenter(const GpuDevice &device, Renderer &renderer, const host::PictureSurface *surface)
+      : renderer_(renderer), swapchain_(surface == nullptr ? nullptr : std::make_unique<Swapchain>(device, *surface)) {}
 
   using Clock = std::chrono::steady_clock;
   /// The program presented texture `index`; it stays on screen for `interval` refreshes at least.
@@ -45,6 +48,7 @@ private:
   void record_texture(std::uint64_t storage);
 
   Renderer &renderer_;
+  std::unique_ptr<Swapchain> swapchain_;
   mutable std::mutex schedule_mutex_;
   std::deque<Showing> shown_;
   Clock::time_point next_slot_{};

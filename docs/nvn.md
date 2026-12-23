@@ -11,7 +11,8 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 2. `nvnQueueSubmitCommands` numbers the fences inside and posts the recordings to the `RenderThread`.
 3. `Renderer` runs them into a `GpuStream` batch. A batch goes to the graphics card at a flush, a present, or after a
    number of draws; its finished actions reach the fences.
-4. `Presenter` times pictures like the console's display and shows them.
+4. `Presenter` times pictures like the console's display. `Swapchain` shows them on the window, if there is one: fitted
+   with black borders, in the picture's own encoding, waiting for the display unless the window is hidden.
 
 ## Memory
 

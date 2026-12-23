@@ -169,7 +169,8 @@ std::uint64_t AddressSpace::committed_bytes() const {
   const std::lock_guard lock(mutex_);
   std::uint64_t total = 0;
   for (auto it = blocks_.begin(); std::next(it) != blocks_.end(); ++it) {
-    if (it->second.kind != Kind::Free && (it->second.attribute & kAttributeLocked) == 0) {
+    const State &state = it->second;
+    if (state.kind != Kind::Free && state.kind != Kind::Inaccessible && (state.attribute & kAttributeLocked) == 0) {
       total += std::next(it)->first - it->first;
     }
   }

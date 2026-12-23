@@ -86,7 +86,16 @@ void Presenter::show(TextureInfo &texture, bool upper_left) {
     renderer_.open_commands();
     record_texture(*wanted_texture);
   }
-  renderer_.flush();
+  std::optional<PresentSync> shown;
+  if (swapchain_ != nullptr) {
+    renderer_.open_commands();
+    const Image &picture = renderer_.images().use(texture, ImageStore::Intent::Read);
+    shown = swapchain_->draw(renderer_.stream().commands(), picture, upper_left);
+  }
+  renderer_.flush(shown.value_or(PresentSync{}));
+  if (shown) {
+    swapchain_->present();
+  }
   renderer_.next_frame();
 }
 

@@ -68,6 +68,7 @@ void set_heap_size(const Call &call) {
     return;
   }
   const std::uint64_t base = memory.heap().base;
+  lucent::debug("memory", "heap {:#x}", size);
   if (size != 0) {
     memory.commit(base, size, Kind::Heap, memory::kRead | memory::kWrite);
   }
@@ -144,6 +145,12 @@ void map_physical_memory(const Call &call) {
     return;
   }
   if (memory.committed_bytes() + size > call.process.options().memory_limit) {
+    lucent::warn("memory",
+                 "map {:#x}+{:#x} refused: {:#x} of {:#x} bytes are taken",
+                 address,
+                 size,
+                 memory.committed_bytes(),
+                 call.process.options().memory_limit);
     call.result(result::kOutOfMemory);
     return;
   }
@@ -554,6 +561,8 @@ void get_info(const Call &call) {
   case DebuggerAttached:
   case IdleTicks:
   case SystemResourceUsed:
+    value = 0;
+    break;
   case UserExceptionContext:
     value = call.process.exception_context();
     break;

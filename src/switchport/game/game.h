@@ -1,5 +1,6 @@
 #pragma once
 
+#include "switchport/host/window.h"
 #include "switchport/kernel/process.h"
 #include "switchport/loader/game_packages.h"
 #include "switchport/loader/program_image.h"
@@ -33,7 +34,8 @@ struct GameOptions {
 class Game {
 public:
   /// Throws `std::runtime_error` with the reason when the packages cannot be used.
-  Game(const GameOptions &options, input::ControllerSource &controllers);
+  /// Pictures appear in `window` when there is one; it outlives the game.
+  Game(const GameOptions &options, input::ControllerSource &controllers, const host::Window *window);
   ~Game();
   Game(const Game &) = delete;
   Game &operator=(const Game &) = delete;

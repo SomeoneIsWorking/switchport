@@ -28,7 +28,12 @@ constexpr std::initializer_list<std::string_view> kDriverStartNames = {
 /// Built in this order and taken down in reverse: the renderer's thread stops first.
 class Driver::Parts {
 public:
-  Parts(kernel::Process &process, const FindExport &find_export, const std::filesystem::path &shader_folder) {
+  Parts(kernel::Process &process,
+        const FindExport &find_export,
+        const host::PictureSurface *surface,
+        const std::filesystem::path &shader_folder)
+      : device(surface == nullptr ? std::span<const char *const>(kNoWindowExtensions) : surface->instance_extensions()),
+        presenter(device, renderer, surface) {
     renderer.shaders().write_to(shader_folder);
     Functions functions;
     const DriverContext context{.process = process,
@@ -68,13 +73,14 @@ public:
   Parts(const Parts &) = delete;
   Parts &operator=(const Parts &) = delete;
 
-  static constexpr std::array<const char *, 1> kInstanceExtensions = {VK_KHR_SURFACE_EXTENSION_NAME};
-  GpuDevice device{kInstanceExtensions};
+  /// The swapchain extension of the device asks for it, window or not.
+  static constexpr std::array<const char *, 1> kNoWindowExtensions = {VK_KHR_SURFACE_EXTENSION_NAME};
+  GpuDevice device;
   Renderer renderer{device};
   SamplerStore samplers{device};
   RecordingStore recordings;
   FenceLine fences;
-  Presenter presenter{renderer};
+  Presenter presenter;
   RenderThread thread;
 
 private:
@@ -90,8 +96,11 @@ private:
   std::unordered_map<std::string, std::uint64_t> addresses_;
 };
 
-Driver::Driver(kernel::Process &process, const FindExport &find_export, const std::filesystem::path &shader_folder)
-    : parts_(std::make_unique<Parts>(process, find_export, shader_folder)) {}
+Driver::Driver(kernel::Process &process,
+               const FindExport &find_export,
+               const host::PictureSurface *surface,
+               const std::filesystem::path &shader_folder)
+    : parts_(std::make_unique<Parts>(process, find_export, surface, shader_folder)) {}
 Driver::~Driver() = default;
 
 std::optional<Frame> Driver::capture(std::chrono::milliseconds timeout) {
@@ -118,11 +127,12 @@ std::string Driver::describe() const {
                                  parts_->fences.last());
   if (answer.wait_for(std::chrono::seconds(1)) == std::future_status::ready) {
     const Renderer::Counts count = answer.get();
-    text += std::format("draws {} (skipped {})\ndispatches {}\npasses cut by updates {}\n",
+    text += std::format("draws {} (skipped {})\ndispatches {}\npasses cut by updates {}\nshader translations {}\n",
                         count.draws,
                         count.skipped_draws,
                         count.dispatches,
-                        count.passes_cut_by_updates);
+                        count.passes_cut_by_updates,
+                        count.shader_translations);
   } else {
     text += "the renderer is busy\n";
   }

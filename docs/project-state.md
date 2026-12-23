@@ -8,9 +8,10 @@ Comparison baseline: the console's own system software and graphics driver, as a
 |---|---|---|---|---|---|
 | S001 | Packages read in place: base, update, add-ons | verified | none | G001 | `packagetool list` on Sparks of Hope: program, update and seven add-ons |
 | S002 | ARM64 code runs through the recompiler | partial | none | G001 | Sparks of Hope's start-up code runs; no other title, no code replaced while running |
-| S003 | A game starts: modules, threads, services | partial | S002 | G001 | Sparks of Hope runs to its main menu; no other title tried |
-| S004 | NVN draws on Vulkan | partial | S003 | G001 | Sparks of Hope shows its start-up films, title screen and main menu; what is missing is listed in nvn.md, speed is issue 0008 |
+| S003 | A game starts: modules, threads, services | partial | S002 | G001 | Sparks of Hope runs into its first story scene; no other title tried |
+| S004 | NVN draws on Vulkan | partial | S003 | G001 | Sparks of Hope shows its start-up films, title screen and main menu; story scenes are too dark (issue 0013); what is missing is listed in nvn.md |
 | S005 | Sound | partial | S003 | G001 | audout:u plays and returns buffers without a device; the renderer, Opus and real output are unproven |
-| S006 | Controllers | missing | S003 | G001 | |
-| S007 | Saves | partial | S003 | G001 | Sparks of Hope writes a save and lists it at the next start; loading it is untried |
+| S006 | Controllers and keyboard | missing | S003 | G001 | Written (`input/controllers.h`), not tried yet |
+| S009 | A window | missing | S004 | G001 | Written (`host/window.h`), not tried yet |
+| S007 | Saves | partial | S003 | G001 | Sparks of Hope writes a save and lists it at the next start; loads it; an interrupted write is untried |
 | S008 | Windows | missing | S004 | G001 | |

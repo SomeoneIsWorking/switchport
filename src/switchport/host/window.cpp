@@ -1,0 +1,128 @@
+#include "switchport/host/window.h"
+
+#include "switchport/host/picture_surface.h"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_vulkan.h>
+
+#include <atomic>
+#include <stdexcept>
+
+namespace switchport::host {
+
+namespace {
+
+bool start_video() {
+#ifdef __linux__
+  // Without a desktop session SDL would take the whole display.
+  SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "wayland,x11", SDL_HINT_DEFAULT);
+#endif
+  return SDL_InitSubSystem(SDL_INIT_VIDEO);
+}
+
+} // namespace
+
+class Window::Surface final : public PictureSurface {
+public:
+  explicit Surface(const WindowOptions &options) : hidden_(options.hidden) {
+    if (!start_video()) {
+      throw std::runtime_error(std::string("no display: ") + SDL_GetError());
+    }
+    const SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY |
+                                  (options.hidden ? SDL_WINDOW_HIDDEN : 0U) |
+                                  (options.fullscreen ? SDL_WINDOW_FULLSCREEN : 0U);
+    window_ = SDL_CreateWindow(options.title.c_str(), options.width, options.height, flags);
+    if (window_ == nullptr) {
+      const std::string reason = SDL_GetError();
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
+      throw std::runtime_error("the window cannot be opened: " + reason);
+    }
+    measure();
+  }
+  ~Surface() override {
+    SDL_DestroyWindow(window_);
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  }
+  Surface(const Surface &) = delete;
+  Surface &operator=(const Surface &) = delete;
+
+  [[nodiscard]] std::span<const char *const> instance_extensions() const override {
+    Uint32 count = 0;
+    const char *const *names = SDL_Vulkan_GetInstanceExtensions(&count);
+    return {names, names == nullptr ? 0 : count};
+  }
+  [[nodiscard]] VkSurfaceKHR create(VkInstance instance) const override {
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    if (!SDL_Vulkan_CreateSurface(window_, instance, nullptr, &surface)) {
+      throw std::runtime_error(std::string("Vulkan cannot use the window: ") + SDL_GetError());
+    }
+    return surface;
+  }
+  [[nodiscard]] Size size() const override {
+    return size_;
+  }
+  [[nodiscard]] bool follows_display() const override {
+    return !hidden_;
+  }
+
+  void handle(const SDL_Event &event) {
+    switch (event.type) {
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_RESTORED:
+      measure();
+      break;
+    case SDL_EVENT_WINDOW_MINIMIZED:
+      size_ = Size{};
+      break;
+    case SDL_EVENT_KEY_DOWN:
+      if (!event.key.repeat && (event.key.scancode == SDL_SCANCODE_F11 ||
+                                (event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT) != 0))) {
+        SDL_SetWindowFullscreen(window_, (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) == 0);
+      }
+      break;
+    default:
+      break;
+    }
+  }
+
+private:
+  void measure() {
+    int width = 0;
+    int height = 0;
+    SDL_GetWindowSizeInPixels(window_, &width, &height);
+    size_ = Size{.width = static_cast<std::uint32_t>(width), .height = static_cast<std::uint32_t>(height)};
+  }
+
+  bool hidden_;
+  SDL_Window *window_ = nullptr;
+  std::atomic<Size> size_{};
+};
+
+bool Window::available() {
+  if (!start_video()) {
+    return false;
+  }
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+  return true;
+}
+
+Window::Window(const WindowOptions &options) : surface_(std::make_unique<Surface>(options)) {}
+Window::~Window() = default;
+
+const PictureSurface &Window::surface() const {
+  return *surface_;
+}
+
+bool Window::update() {
+  bool open = true;
+  SDL_Event event;
+  while (SDL_PollEvent(&event)) {
+    if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+      open = false;
+    }
+    surface_->handle(event);
+  }
+  return open;
+}
+
+} // namespace switchport::host

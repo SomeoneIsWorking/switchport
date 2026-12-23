@@ -1,0 +1,40 @@
+#pragma once
+
+#include <memory>
+#include <string>
+
+namespace switchport::host {
+
+class PictureSurface;
+
+struct WindowOptions {
+  std::string title;
+  int width = 1280;
+  int height = 720;
+  bool fullscreen = false;
+  /// Never shown, for tools.
+  bool hidden = false;
+};
+
+/// The game's window. Everything but the surface's size belongs to the main thread.
+class Window {
+public:
+  /// False when the host has no display to open a window on.
+  [[nodiscard]] static bool available();
+
+  /// Throws `std::runtime_error` when the window cannot be opened.
+  explicit Window(const WindowOptions &options);
+  ~Window();
+  Window(const Window &) = delete;
+  Window &operator=(const Window &) = delete;
+
+  /// Handles what happened since the last call; false once the player closed the window.
+  [[nodiscard]] bool update();
+  [[nodiscard]] const PictureSurface &surface() const;
+
+private:
+  class Surface;
+  std::unique_ptr<Surface> surface_;
+};
+
+} // namespace switchport::host

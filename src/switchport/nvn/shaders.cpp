@@ -191,6 +191,18 @@ void name_handles(ShaderResource &resource, std::int32_t handle, std::int32_t bu
   }
 }
 
+/// The slot whose handle the texture or image is read through; none when the program's own buffer holds it.
+std::optional<std::uint32_t> slot_of(const ShaderResource &resource) {
+  if (resource.texture_buffer != kDriverHandleBuffer) {
+    return std::nullopt;
+  }
+  if (resource.kind == ResourceKind::Image) {
+    return (resource.texture_offset - 0x120) / 8;
+  }
+  return resource.texture_offset >= 0x168 ? kSeparateSlots + (resource.texture_offset - 0x168) / 8
+                                          : (resource.texture_offset - 0x20) / 8;
+}
+
 } // namespace
 
 std::uint16_t sampler_kind(NVNtextureTarget target) {
@@ -297,24 +309,22 @@ VkDeviceAddress ShaderStore::constants(ShaderCode &code) const {
 const ShaderVariant *ShaderStore::find(ShaderCode &code, const ShaderState &state, const BoundSlots &slots) {
   const ShaderState wanted = relevant(code, state);
   const auto fits = [&](const ShaderResource &resource) {
-    const bool image = resource.kind == ResourceKind::Image;
-    if (resource.kind_expected == kSamplerNone || resource.texture_buffer != kDriverHandleBuffer) {
+    if (!resource.bound_slot) {
       return true;
     }
-    const std::uint32_t slot = image ? (resource.texture_offset - 0x120) / 8
-                               : resource.texture_offset >= 0x168
-                                   ? kSeparateSlots + (resource.texture_offset - 0x168) / 8
-                                   : (resource.texture_offset - 0x20) / 8;
+    const std::uint32_t slot = *resource.bound_slot;
+    const bool image = resource.kind == ResourceKind::Image;
     const std::uint16_t kind = image ? slots.image_kind(slot) : slots.texture_kind(slot);
     // Nothing bound reads as a null texture of any kind.
     return kind == kSamplerNone ||
-           (kind == resource.kind_expected && (!image || resource.format_expected == slots.image_format(slot)));
+           (kind == resource.bound_kind && (!image || resource.bound_format == slots.image_format(slot)));
   };
   for (const auto &variant : code.variants) {
     if (variant->state == wanted && std::ranges::all_of(variant->resources, fits)) {
       return variant->handle == VK_NULL_HANDLE ? nullptr : variant.get();
     }
   }
+  ++translations_;
   const auto &made = code.variants.emplace_back(translate(code, wanted, slots));
   return made->handle == VK_NULL_HANDLE ? nullptr : made.get();
 }
@@ -378,9 +388,13 @@ ShaderStore::translate(ShaderCode &code, const ShaderState &state, const BoundSl
     }
     if (resource.kind == ResourceKind::Texture || resource.kind == ResourceKind::Image) {
       name_handles(resource, binding.handle, binding.handle_buffer);
-      constexpr std::int32_t kShapeBits = 0xFF | kSamplerArray | kSamplerMultisample;
-      resource.kind_expected = static_cast<std::uint16_t>(binding.sampler_type & kShapeBits);
-      resource.format_expected = static_cast<std::uint8_t>(binding.format);
+      resource.bound_slot = slot_of(resource);
+      if (resource.bound_slot) {
+        const bool image = resource.kind == ResourceKind::Image;
+        const std::uint32_t slot = *resource.bound_slot;
+        resource.bound_kind = image ? slots.image_kind(slot) : slots.texture_kind(slot);
+        resource.bound_format = image ? slots.image_format(slot) : 0;
+      }
       if (binding.array_length != 1) {
         lucent::error(
             "shader", "{:016x} reads an array of {} textures, which is not supported", code.hash, binding.array_length);

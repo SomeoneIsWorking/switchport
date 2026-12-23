@@ -12,6 +12,10 @@
 #include <string>
 #include <string_view>
 
+namespace switchport::host {
+class PictureSurface;
+} // namespace switchport::host
+
 namespace switchport::nvn {
 
 /// NVN for one process: takes the place of the graphics driver inside the guest's SDK.
@@ -21,8 +25,11 @@ public:
   using FindExport = std::function<std::optional<std::uint64_t>(std::string_view name)>;
 
   /// Throws `std::runtime_error` when the graphics card cannot be used. Call before the process starts.
-  /// Shaders are written to `shader_folder` when it is not empty.
-  Driver(kernel::Process &process, const FindExport &find_export, const std::filesystem::path &shader_folder);
+  /// Pictures go to `surface` when there is one. Shaders are written to `shader_folder` when it is not empty.
+  Driver(kernel::Process &process,
+         const FindExport &find_export,
+         const host::PictureSurface *surface,
+         const std::filesystem::path &shader_folder);
   ~Driver();
   Driver(const Driver &) = delete;
   Driver &operator=(const Driver &) = delete;

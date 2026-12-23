@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -75,8 +76,10 @@ struct ShaderResource {
   std::uint32_t sampler_offset = 0;
   enum class SamplerSource : std::uint8_t { WithTexture, HandleWord, IdWord, Constant };
   SamplerSource sampler_source = SamplerSource::WithTexture;
-  std::uint16_t kind_expected = kSamplerNone;
-  std::uint8_t format_expected = 0;
+  /// The slot the texture or image comes from, and what was in it when the shader was translated.
+  std::optional<std::uint32_t> bound_slot;
+  std::uint16_t bound_kind = kSamplerNone;
+  std::uint8_t bound_format = 0;
 };
 
 struct ShaderVariant {
@@ -128,6 +131,9 @@ public:
   /// The translation that fits what is bound, made now if there is none; null when it cannot be translated.
   const ShaderVariant *find(ShaderCode &code, const ShaderState &state, const BoundSlots &slots);
   VkDeviceAddress constants(ShaderCode &code) const;
+  [[nodiscard]] std::uint64_t translations() const {
+    return translations_;
+  }
 
 private:
   [[nodiscard]] std::unique_ptr<ShaderVariant>
@@ -138,6 +144,7 @@ private:
   const GpuDevice &device_;
   const DescriptorLayout &layout_;
   std::filesystem::path folder_;
+  std::uint64_t translations_ = 0;
   std::mutex mutex_;
   std::unordered_map<std::uint64_t, std::unique_ptr<ShaderCode>> codes_;
   std::vector<std::unique_ptr<ProgramInfo>> programs_;

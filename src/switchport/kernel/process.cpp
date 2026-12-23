@@ -187,9 +187,9 @@ void Process::start(std::uint64_t entry) {
   scheduler_.start(*thread);
 }
 
-void Process::wait() {
+bool Process::wait(std::chrono::milliseconds timeout) {
   std::unique_lock lock(end_mutex_);
-  ended_.wait(lock, [this] {
+  return ended_.wait_for(lock, timeout, [this] {
     return stopping_.load();
   });
 }

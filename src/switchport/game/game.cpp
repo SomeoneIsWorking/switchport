@@ -47,7 +47,7 @@ std::string read_version(const loader::GamePackages &packages) {
 
 } // namespace
 
-Game::Game(const GameOptions &options, input::ControllerSource &controllers)
+Game::Game(const GameOptions &options, input::ControllerSource &controllers, const host::Window *window)
     : packages_(options.key_folder, options.packages) {
   const auto metadata_file = packages_.read_file("main.npdm");
   if (!metadata_file) {
@@ -81,6 +81,7 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers)
       [this](std::string_view name) {
         return find_export(name);
       },
+      window == nullptr ? nullptr : &window->surface(),
       options.shader_folder);
   for (const std::string &place : options.watches) {
     watch(place);
