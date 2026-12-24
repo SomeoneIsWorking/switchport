@@ -37,8 +37,9 @@ std::uint64_t now_nanoseconds() {
 
 } // namespace
 
-Scheduler::Scheduler(RunThread run_thread, StopCore stop_core, Timeline &timeline)
-    : run_thread_(std::move(run_thread)), stop_core_(std::move(stop_core)), timeline_(timeline) {}
+Scheduler::Scheduler(RunThread run_thread, StopCore stop_core, Timeline &timeline, bool free_cores)
+    : run_thread_(std::move(run_thread)), stop_core_(std::move(stop_core)), timeline_(timeline),
+      free_cores_(free_cores) {}
 
 Scheduler::~Scheduler() {
   shut_down();
@@ -81,8 +82,17 @@ void Scheduler::shut_down() {
   host_threads_.clear();
 }
 
+void Scheduler::set_free_cores(bool free_cores) {
+  const Lock lock(mutex_);
+  free_cores_ = free_cores;
+  for (std::condition_variable &wake : core_wake_) {
+    wake.notify_all();
+  }
+}
+
 void Scheduler::core_loop(std::size_t core) {
   Lock lock(mutex_);
+  core_host_[core] = std::this_thread::get_id();
   while (!stopping_) {
     Thread *thread = pick(core);
     if (thread == nullptr) {
@@ -96,6 +106,7 @@ void Scheduler::core_loop(std::size_t core) {
     thread->core = static_cast<int>(core);
     running_[core] = thread;
     const std::uint64_t ready = thread->ready_order;
+    const std::uint64_t woken_by = thread->woken_by;
     const std::uint64_t started = cpu::system_tick();
     lock.unlock();
     run_thread_(core, *thread);
@@ -107,7 +118,8 @@ void Scheduler::core_loop(std::size_t core) {
                    .end = ended,
                    .id = static_cast<std::uint32_t>(thread->id),
                    .track = static_cast<std::uint8_t>(core),
-                   .reason = static_cast<std::uint8_t>(thread->wait)});
+                   .reason = static_cast<std::uint8_t>(thread->wait),
+                   .woken_by = static_cast<std::uint32_t>(woken_by)});
     running_[core] = nullptr;
     thread->on_core = false;
     if (thread->state == ThreadState::Running) {
@@ -126,12 +138,15 @@ void Scheduler::core_loop(std::size_t core) {
 Thread *Scheduler::pick(std::size_t core) {
   for (std::vector<Thread *> &queue : ready_) {
     Thread *best = nullptr;
+    bool best_at_home = false;
     for (Thread *thread : queue) {
-      if (thread->on_core || thread->paused || (thread->affinity >> core & 1) == 0) {
+      const bool at_home = has_core(thread->affinity, core);
+      if (thread->on_core || thread->paused || (!free_cores_ && !at_home)) {
         continue;
       }
-      if (best == nullptr || thread->ready_order < best->ready_order) {
+      if (best == nullptr || (at_home != best_at_home ? at_home : thread->ready_order < best->ready_order)) {
         best = thread;
+        best_at_home = at_home;
       }
     }
     if (best != nullptr) {
@@ -142,33 +157,62 @@ Thread *Scheduler::pick(std::size_t core) {
   return nullptr;
 }
 
+std::uint64_t Scheduler::caller() const {
+  const auto host = std::ranges::find(core_host_, std::this_thread::get_id());
+  const Thread *thread =
+      host == core_host_.end() ? nullptr : running_[static_cast<std::size_t>(host - core_host_.begin())];
+  return thread == nullptr ? 0 : thread->id;
+}
+
 void Scheduler::make_ready(Thread &thread) {
   thread.state = ThreadState::Ready;
   thread.ready_order = cpu::system_tick();
+  thread.woken_by = caller();
   ready_[static_cast<std::size_t>(thread.priority)].push_back(&thread);
   if (!thread.on_core) {
     notify(thread);
   }
 }
 
+std::optional<std::size_t> Scheduler::idle_core(const Thread &thread, std::uint64_t cores) const {
+  for (std::size_t step = 0; step < kCoreCount; ++step) {
+    const std::size_t core = (static_cast<std::size_t>(thread.core) + step) % kCoreCount;
+    if (has_core(cores, core) && core_idle_[core]) {
+      return core;
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<std::size_t> Scheduler::core_to_take(const Thread &thread, std::uint64_t cores) const {
+  std::optional<std::size_t> victim;
+  int least_urgent = thread.priority;
+  for (std::size_t core = 0; core < kCoreCount; ++core) {
+    if (has_core(cores, core) && running_[core] != nullptr && running_[core]->priority > least_urgent) {
+      victim = core;
+      least_urgent = running_[core]->priority;
+    }
+  }
+  return victim;
+}
+
 void Scheduler::notify(const Thread &thread) {
   if (thread.paused) {
     return;
   }
-  std::optional<std::size_t> victim;
-  for (std::size_t step = 0; step < kCoreCount; ++step) {
-    const std::size_t core = (static_cast<std::size_t>(thread.core) + step) % kCoreCount;
-    if ((thread.affinity >> core & 1) == 0) {
-      continue;
-    }
-    const Thread *running = running_[core];
-    if (running == nullptr) {
-      core_wake_[core].notify_one();
-      return;
-    }
-    if (running->priority > thread.priority && (!victim || running->priority > running_[*victim]->priority)) {
-      victim = core;
-    }
+  const std::uint64_t elsewhere = free_cores_ ? kAllCores : 0;
+  std::optional<std::size_t> idle = idle_core(thread, thread.affinity);
+  if (!idle) {
+    idle = idle_core(thread, elsewhere);
+  }
+  if (idle) {
+    core_idle_[*idle] = false;
+    core_wake_[*idle].notify_one();
+    return;
+  }
+  std::optional<std::size_t> victim = core_to_take(thread, thread.affinity);
+  if (!victim) {
+    victim = core_to_take(thread, elsewhere);
   }
   if (victim) {
     stop_core_(*victim);
@@ -602,7 +646,8 @@ void Scheduler::set_affinity(Thread &thread, int ideal_core, std::uint64_t affin
   const Lock lock(mutex_);
   thread.ideal_core = ideal_core;
   thread.affinity = affinity;
-  if (thread.state == ThreadState::Running && (affinity >> thread.core & 1) == 0) {
+  if (!free_cores_ && thread.state == ThreadState::Running &&
+      !has_core(affinity, static_cast<std::size_t>(thread.core))) {
     stop_core_(static_cast<std::size_t>(thread.core));
   }
 }

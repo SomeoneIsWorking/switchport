@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <format>
 #include <random>
@@ -259,7 +260,10 @@ void set_thread_core_mask(const Call &call) {
 }
 
 void get_current_processor(const Call &call) {
-  call.output(0, call.core.index());
+  // A thread away from its own cores is told the first of them: it may keep data for each core.
+  const Thread &thread = call.process.current(call.core);
+  const std::size_t core = call.core.index();
+  call.output(0, has_core(thread.affinity, core) ? core : std::countr_zero(thread.affinity));
 }
 
 void signal_event(const Call &call) {

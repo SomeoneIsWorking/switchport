@@ -33,6 +33,8 @@ struct GameOptions {
   std::filesystem::path shipped_history_folder;
   /// The emulated cores the program may use: the console's 3, or 4.
   std::uint32_t cores = 3;
+  /// Threads run on any idle core, not only on those the program names for them, as on the console.
+  bool free_cores = false;
   std::uint32_t display_width = 1920;
   std::uint32_t display_height = 1080;
 };

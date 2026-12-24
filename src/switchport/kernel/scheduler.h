@@ -19,6 +19,12 @@
 namespace switchport::kernel {
 
 inline constexpr std::size_t kCoreCount = 4;
+inline constexpr std::uint64_t kAllCores = (std::uint64_t{1} << kCoreCount) - 1;
+
+[[nodiscard]] constexpr bool has_core(std::uint64_t cores, std::size_t core) {
+  return (cores >> core & 1U) != 0;
+}
+
 inline constexpr std::int64_t kForever = -1;
 
 /// Results a waiting call returns with once its thread runs again.
@@ -28,6 +34,7 @@ struct WakeValues {
 };
 
 /// Runs guest threads on the emulated cores, one host thread per core, by priority as Horizon does.
+/// With `free_cores` the cores a program names for a thread are only preferred: a ready thread takes any idle one.
 /// A guest thread that waits gives its core up; host work that may block runs on worker threads.
 class Scheduler {
 public:
@@ -35,13 +42,15 @@ public:
   using RunThread = std::function<void(std::size_t core, Thread &thread)>;
   using StopCore = std::function<void(std::size_t core)>;
 
-  Scheduler(RunThread run_thread, StopCore stop_core, Timeline &timeline);
+  Scheduler(RunThread run_thread, StopCore stop_core, Timeline &timeline, bool free_cores);
   ~Scheduler();
   Scheduler(const Scheduler &) = delete;
   Scheduler &operator=(const Scheduler &) = delete;
 
   void start_cores();
   void shut_down();
+  /// Callable from any thread, while the program runs too.
+  void set_free_cores(bool free_cores);
 
   void add(std::shared_ptr<Thread> thread);
   void start(Thread &thread);
@@ -87,8 +96,14 @@ private:
   void timer_loop();
   void worker_loop();
   Thread *pick(std::size_t core);
+  /// The guest thread this host thread is running; 0 on any other host thread.
+  [[nodiscard]] std::uint64_t caller() const;
   void make_ready(Thread &thread);
   void notify(const Thread &thread);
+  /// The core among `cores` that has nothing to do and is not yet called.
+  [[nodiscard]] std::optional<std::size_t> idle_core(const Thread &thread, std::uint64_t cores) const;
+  /// The core among `cores` running the least urgent thread, when `thread` goes before it.
+  [[nodiscard]] std::optional<std::size_t> core_to_take(const Thread &thread, std::uint64_t cores) const;
   void begin_wait(Thread &thread, WaitReason reason, std::int64_t timeout);
   void wake(Thread &thread, WakeValues values);
   void time_out(Thread &thread);
@@ -101,12 +116,15 @@ private:
   RunThread run_thread_;
   StopCore stop_core_;
   Timeline &timeline_;
+  bool free_cores_;
 
   mutable std::mutex mutex_;
   std::vector<std::shared_ptr<Thread>> threads_;
   std::array<std::vector<Thread *>, kLowestPriority + 1> ready_;
   std::array<Thread *, kCoreCount> running_{};
+  std::array<std::thread::id, kCoreCount> core_host_{};
   std::array<std::condition_variable, kCoreCount> core_wake_;
+  /// Asleep, and not called since.
   std::array<bool, kCoreCount> core_idle_{};
   std::vector<Thread *> condition_waiters_;
   std::vector<Thread *> address_waiters_;

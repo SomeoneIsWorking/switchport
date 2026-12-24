@@ -42,7 +42,8 @@ Process::Process(ProcessOptions options, ConnectPort connect_port)
                                                                      [this](std::size_t core) {
                                                                        cores_[core]->stop();
                                                                      },
-                                                                     timeline_) {
+                                                                     timeline_,
+                                                                     options.free_cores) {
   cpu::CoreEvents &events = *this;
   for (std::size_t index = 0; index < kCoreCount; ++index) {
     cores_[index] = std::make_unique<cpu::Core>(index, code_, events);

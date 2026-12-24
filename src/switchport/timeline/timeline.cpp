@@ -27,13 +27,14 @@ std::string Timeline::describe() const {
   for (std::size_t index = 0; index < spans.size(); ++index) {
     const Span &span = spans[(first + index) % spans.size()];
     std::format_to(std::back_inserter(text),
-                   "{} {} {} {} {} {}\n",
+                   "{} {} {} {} {} {} {}\n",
                    span.track,
                    span.id,
                    span.reason,
                    span.ready,
                    span.begin,
-                   span.end);
+                   span.end,
+                   span.woken_by);
   }
   return text;
 }

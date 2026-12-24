@@ -115,6 +115,8 @@ public:
   bool on_core = false;
   bool paused = false;
   std::uint64_t ready_order = 0;
+  /// The thread that made this one ready; 0 for the host.
+  std::uint64_t woken_by = 0;
   std::uint64_t run_ticks = 0;
 
   WaitReason wait = WaitReason::None;

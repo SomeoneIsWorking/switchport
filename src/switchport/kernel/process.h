@@ -36,6 +36,8 @@ struct ProcessOptions {
   int main_core = 0;
   std::uint64_t main_stack_size = 0x100000;
   std::uint64_t core_mask = 7;
+  /// Threads run on any idle core, not only on those the program names for them.
+  bool free_cores = false;
 };
 
 /// A host function reached from guest code. Arguments are in the core's registers.

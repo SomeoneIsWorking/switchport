@@ -24,10 +24,12 @@ public:
     std::uint8_t track = 0;
     /// Why the thread stopped: a kernel::WaitReason.
     std::uint8_t reason = 0;
+    /// The guest thread that made this one ready; 0 for the host: a timer, the graphics card, a finished call.
+    std::uint32_t woken_by = 0;
   };
 
   void add(const Span &span);
-  /// One line per span, oldest first: track, id, reason, then ready, begin and end.
+  /// One line per span, oldest first: track, id, reason, then ready, begin, end and woken_by.
   [[nodiscard]] std::string describe() const;
 
 private:
