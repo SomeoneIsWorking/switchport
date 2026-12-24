@@ -269,6 +269,7 @@ private:
 
 /// Names a save: whose it is and what for.
 struct SaveAttribute {
+  /// 0 for the running program.
   std::uint64_t program_id = 0;
   std::array<std::uint64_t, 2> user{};
   std::uint64_t system_save_id = 0;
@@ -289,9 +290,13 @@ public:
       saves->create(attribute.kind, attribute.index);
       return kSuccess;
     });
-    const auto open_save = [saves](ipc::Request &request) {
+    const auto open_save = [saves, program_id](ipc::Request &request) {
       (void)request.in<std::uint64_t>();
       const auto attribute = request.in<SaveAttribute>();
+      if (attribute.program_id != 0 && attribute.program_id != program_id) {
+        lucent::info("services", "the program looks for a save of {:#x}, which is not there", attribute.program_id);
+        return kTargetNotFound;
+      }
       if (attribute.kind == SaveKind::Temporary) {
         saves->create(attribute.kind, attribute.index);
       }

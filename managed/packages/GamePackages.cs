@@ -19,7 +19,7 @@ namespace SwitchPort.Packages;
 internal sealed class GamePackages
 {
     private readonly KeySet _keys;
-    private readonly List<Nca> _contents = [];
+    private readonly List<List<Nca>> _packages = [];
 
     public Nca? Program { get; private set; }
     public Nca? Patch { get; private set; }
@@ -72,6 +72,9 @@ internal sealed class GamePackages
 
     private void AddPartition(IFileSystem partition)
     {
+        List<Nca> contents = [];
+        _packages.Add(contents);
+
         foreach (DirectoryEntryEx entry in partition.EnumerateEntries("/", "*.tik"))
         {
             using UniqueRef<IFile> file = new();
@@ -86,13 +89,29 @@ internal sealed class GamePackages
         {
             UniqueRef<IFile> file = new();
             partition.OpenFile(ref file, entry.FullPath.ToU8Span(), OpenMode.Read).ThrowIfFailure();
-            _contents.Add(new Nca(_keys, new FileStorage(file.Release())));
+            contents.Add(new Nca(_keys, new FileStorage(file.Release())));
         }
     }
 
     private void Classify()
     {
-        foreach (Nca nca in _contents)
+        foreach (List<Nca> contents in _packages)
+        {
+            ClassifyPackage(contents);
+        }
+
+        if (Program == null)
+        {
+            throw new InvalidDataException("none of the packages holds the base game's program");
+        }
+    }
+
+    private void ClassifyPackage(List<Nca> contents)
+    {
+        // The update's control data replaces the base's.
+        bool isUpdate = contents.Exists(nca => nca.Header.ContentType == NcaContentType.Program && nca.IsPatch);
+
+        foreach (Nca nca in contents)
         {
             switch (nca.Header.ContentType)
             {
@@ -102,19 +121,13 @@ internal sealed class GamePackages
                 case NcaContentType.Program:
                     Program = nca;
                     break;
-                // The update's control data replaces the base's.
-                case NcaContentType.Control when Control == null || nca.Header.SdkVersion.Version > Control.Header.SdkVersion.Version:
+                case NcaContentType.Control when Control == null || isUpdate:
                     Control = nca;
                     break;
                 case NcaContentType.PublicData:
                     AddOns[(int)(nca.Header.TitleId & 0xFFF)] = nca;
                     break;
             }
-        }
-
-        if (Program == null)
-        {
-            throw new InvalidDataException("none of the packages holds the base game's program");
         }
     }
 
