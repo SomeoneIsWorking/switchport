@@ -469,11 +469,12 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
   }
   const SamplerInfo *sampler = this->sampler(handle);
   if (trace_.on()) {
-    trace_.line("    texture {:#x} {}x{} format {:#x}, swizzle {}{}{}{}, view {}, sampler {}",
+    trace_.line("    texture {:#x} {}x{} format {:#x} target {}, swizzle {}{}{}{}, view {}, sampler {}",
                 what.storage,
                 what.shape.width,
                 what.shape.height,
                 static_cast<std::uint32_t>(what.shape.format),
+                static_cast<int>(what.shape.target),
                 what.swizzle[0],
                 what.swizzle[1],
                 what.swizzle[2],
