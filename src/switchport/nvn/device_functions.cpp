@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <utility>
 
 namespace switchport::nvn {
 
@@ -140,6 +141,7 @@ public:
     for (const auto &recording : recordings) {
       number_fences(*recording, fences);
     }
+    unsent_ = true;
     c_.thread.post([this, recordings = std::move(recordings), fences = std::move(fences)] {
       std::size_t next = 0;
       const std::function<void()> fence = [&] {
@@ -157,13 +159,19 @@ public:
     if (sync != nullptr) {
       sync->ticket = fence;
     }
+    unsent_ = true;
     c_.thread.post([this, fence] {
       reach_when_done(fence);
     });
     return fence;
   }
 
+  /// Programs ask whether a fence is reached in a loop, and each question flushes.
   void flush() {
+    const std::lock_guard lock(mutex_);
+    if (!std::exchange(unsent_, false)) {
+      return;
+    }
     c_.thread.post([this] {
       c_.renderer.flush();
     });
@@ -176,6 +184,8 @@ public:
         {.ready = now, .begin = now, .end = now, .id = static_cast<std::uint32_t>(index), .track = Timeline::Present});
     c_.presenter.schedule(static_cast<std::uint32_t>(index),
                           static_cast<std::uint32_t>(std::max(window.setup.present_interval, 0)));
+    const std::lock_guard lock(mutex_);
+    unsent_ = false; // showing a picture sends everything
     c_.thread.post([this, texture, upper_left = window.upper_left] {
       c_.presenter.show(*texture, upper_left);
     });
@@ -223,6 +233,8 @@ private:
 
   DriverContext c_;
   std::mutex mutex_;
+  /// Whether something was posted since the last flush.
+  bool unsent_ = false;
 };
 
 void add_queue_builder(Functions &f) {

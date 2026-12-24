@@ -14,12 +14,13 @@
 
 namespace switchport::nvn {
 
-/// Guest memory as a Vulkan buffer: the graphics card's memory takes the place of the program's pages, with their
-/// content, so both use the same bytes. The driver never has to look at pages the program manages.
+/// Guest memory as a Vulkan buffer, so that the program and the graphics card use the same bytes. Placed, the graphics
+/// card's memory takes the place of the program's pages, with their content, and the driver never has to look at pages
+/// the program manages.
 class SharedMemory {
 public:
   SharedMemory(const GpuDevice &device, std::uint8_t *memory, std::uint64_t size);
-  /// Puts ordinary pages with the same content back. Nothing may use the memory meanwhile.
+  /// Leaves ordinary pages with the same content. Nothing may use the memory meanwhile.
   ~SharedMemory();
   SharedMemory(const SharedMemory &) = delete;
   SharedMemory &operator=(const SharedMemory &) = delete;
@@ -32,6 +33,9 @@ public:
   }
 
 private:
+  void place(std::uint32_t memory_types);
+  void take_back();
+  void import(std::uint32_t memory_types);
   [[nodiscard]] std::uint32_t memory_type(std::uint32_t allowed) const;
 
   const GpuDevice &device_;

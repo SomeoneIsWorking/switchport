@@ -22,7 +22,7 @@ cmake --build build/agent
 
 ## Built from
 
-dynarmic (0BSD), Opus (BSD), astc-encoder (Apache-2.0), the package reader out of LibHac (MIT, without any keys) and Ryubing's shader translator (MIT) are pinned submodules. `external/nvn/nvn.h` is
+dynarmic (0BSD), mimalloc (MIT, for Windows), Opus (BSD), astc-encoder (Apache-2.0), the package reader out of LibHac (MIT, without any keys) and Ryubing's shader translator (MIT) are pinned submodules. `external/nvn/nvn.h` is
 h1k421's reconstruction of the NVN types (MIT). nxnative (MIT) is prior art for many findings about NVN and the system
 services, named where they are used.
 

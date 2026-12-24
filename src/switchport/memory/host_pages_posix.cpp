@@ -27,8 +27,9 @@ void map_empty(std::uint64_t base, std::uint64_t size, int placement) {
 
 } // namespace
 
-void reserve(std::uint64_t base, std::uint64_t size) {
+std::vector<Reservation> reserve(std::uint64_t base, std::uint64_t size) {
   map_empty(base, size, MAP_FIXED_NOREPLACE);
+  return {{.base = base, .size = size}};
 }
 
 void commit(std::uint64_t base, std::uint64_t size) {

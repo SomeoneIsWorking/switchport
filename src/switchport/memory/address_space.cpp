@@ -1,7 +1,5 @@
 #include "switchport/memory/address_space.h"
 
-#include "switchport/memory/host_pages.h"
-
 #include <algorithm>
 #include <cstring>
 #include <format>
@@ -24,21 +22,43 @@ inline constexpr std::uint64_t kStackBase = 0x3000000000;
 inline constexpr std::uint64_t kStackSize = 0x0080000000;
 inline constexpr std::uint64_t kThreadLocalBase = 0x3100000000;
 inline constexpr std::uint64_t kThreadLocalSize = 0x0010000000;
+/// What a region's start is a multiple of when it has to move.
+inline constexpr std::uint64_t kRegionAlignment = 0x0010000000;
 
 } // namespace
 
 AddressSpace::AddressSpace()
-    : whole_{kAddressSpaceBase, kAddressSpaceEnd - kAddressSpaceBase}, code_{kCodeBase, kCodeSize},
-      alias_{kAliasBase, kAliasSize}, heap_{kHeapBase, kHeapSize}, stack_{kStackBase, kStackSize},
-      thread_local_{kThreadLocalBase, kThreadLocalSize} {
+    : reserved_(host::reserve(kAddressSpaceBase, kAddressSpaceEnd - kAddressSpaceBase)),
+      whole_{kAddressSpaceBase, kAddressSpaceEnd - kAddressSpaceBase},
+      code_(room({.base = kCodeBase, .size = kCodeSize})),
+      alias_(room({.base = std::max(kAliasBase, code_.end()), .size = kAliasSize})),
+      heap_(room({.base = std::max(kHeapBase, alias_.end()), .size = kHeapSize})),
+      stack_(room({.base = std::max(kStackBase, heap_.end()), .size = kStackSize})),
+      thread_local_(room({.base = std::max(kThreadLocalBase, stack_.end()), .size = kThreadLocalSize})) {
   blocks_[0] = {.kind = Kind::Inaccessible};
-  blocks_[kAddressSpaceBase] = {};
-  blocks_[kAddressSpaceEnd] = {.kind = Kind::Inaccessible};
-  host::reserve(whole_.base, whole_.size);
+  for (const host::Reservation &piece : reserved_) {
+    blocks_[piece.base] = {};
+    blocks_[piece.base + piece.size] = {.kind = Kind::Inaccessible};
+  }
 }
 
 AddressSpace::~AddressSpace() {
-  host::unreserve(whole_.base, whole_.size);
+  for (const host::Reservation &piece : reserved_) {
+    host::unreserve(piece.base, piece.size);
+  }
+}
+
+Range AddressSpace::room(Range wanted) const {
+  for (const host::Reservation &piece : reserved_) {
+    std::uint64_t base = wanted.base;
+    if (base < piece.base) {
+      base = (piece.base + kRegionAlignment - 1) / kRegionAlignment * kRegionAlignment;
+    }
+    if (Range{.base = piece.base, .size = piece.size}.contains(base, wanted.size)) {
+      return {.base = base, .size = wanted.size};
+    }
+  }
+  throw std::runtime_error(std::format("no room for {:#x} bytes of the console's memory", wanted.size));
 }
 
 void AddressSpace::split(std::uint64_t address) {

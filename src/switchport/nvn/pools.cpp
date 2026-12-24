@@ -18,12 +18,21 @@ constexpr VkBufferUsageFlags kPoolUsage =
     VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
     VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
+constexpr VkMemoryAllocateFlagsInfo kAddressable{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
+                                                 .pNext = nullptr,
+                                                 .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT,
+                                                 .deviceMask = 0};
+
 } // namespace
 
 SharedMemory::SharedMemory(const GpuDevice &device, std::uint8_t *memory, std::uint64_t size)
     : device_(device), place_(memory), size_(size) {
+  const bool imported = device.shared_pages() == SharedPages::Imported;
+  const VkExternalMemoryBufferCreateInfo foreign{.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO,
+                                                 .pNext = nullptr,
+                                                 .handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT};
   const VkBufferCreateInfo buffer{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                                  .pNext = nullptr,
+                                  .pNext = imported ? &foreign : nullptr,
                                   .flags = 0,
                                   .size = size,
                                   .usage = kPoolUsage,
@@ -36,22 +45,40 @@ SharedMemory::SharedMemory(const GpuDevice &device, std::uint8_t *memory, std::u
   if (needs.size > size) {
     check(VK_ERROR_FEATURE_NOT_PRESENT, "fit a buffer into the program's memory");
   }
-  const VkMemoryAllocateFlagsInfo flags{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
-                                        .pNext = nullptr,
-                                        .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT,
-                                        .deviceMask = 0};
+  if (imported) {
+    import(needs.memoryTypeBits);
+  } else {
+    place(needs.memoryTypeBits);
+  }
+  check(vkBindBufferMemory(device.handle(), buffer_, memory_, 0), "bind the program's memory");
+  const VkBufferDeviceAddressInfo address{
+      .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .pNext = nullptr, .buffer = buffer_};
+  address_ = vkGetBufferDeviceAddress(device.handle(), &address);
+  lucent::debug("nvn", "shares {}+{:#x} with the graphics card", static_cast<void *>(place_), size_);
+}
+
+SharedMemory::~SharedMemory() {
+  if (device_.shared_pages() == SharedPages::Placed) {
+    take_back();
+  }
+  lucent::debug("nvn", "no longer shares {}+{:#x}", static_cast<void *>(place_), size_);
+  vkDestroyBuffer(device_.handle(), buffer_, nullptr);
+  vkFreeMemory(device_.handle(), memory_, nullptr);
+}
+
+void SharedMemory::place(std::uint32_t memory_types) {
   const VkMemoryAllocateInfo allocation{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-                                        .pNext = &flags,
-                                        .allocationSize = size,
-                                        .memoryTypeIndex = memory_type(needs.memoryTypeBits)};
-  check(vkAllocateMemory(device.handle(), &allocation, nullptr, &memory_),
+                                        .pNext = &kAddressable,
+                                        .allocationSize = size_,
+                                        .memoryTypeIndex = memory_type(memory_types)};
+  check(vkAllocateMemory(device_.handle(), &allocation, nullptr, &memory_),
         "allocate memory shared with the graphics card");
   void *elsewhere = nullptr;
-  check(vkMapMemory(device.handle(), memory_, 0, VK_WHOLE_SIZE, 0, &elsewhere), "map memory of the graphics card");
-  std::memcpy(elsewhere, memory, size);
-  vkUnmapMemory(device.handle(), memory_);
+  check(vkMapMemory(device_.handle(), memory_, 0, VK_WHOLE_SIZE, 0, &elsewhere), "map memory of the graphics card");
+  std::memcpy(elsewhere, place_, size_);
+  vkUnmapMemory(device_.handle(), memory_);
   const VkMemoryMapPlacedInfoEXT place{
-      .sType = VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT, .pNext = nullptr, .pPlacedAddress = memory};
+      .sType = VK_STRUCTURE_TYPE_MEMORY_MAP_PLACED_INFO_EXT, .pNext = nullptr, .pPlacedAddress = place_};
   const VkMemoryMapInfoKHR map{.sType = VK_STRUCTURE_TYPE_MEMORY_MAP_INFO_KHR,
                                .pNext = &place,
                                .flags = VK_MEMORY_MAP_PLACED_BIT_EXT,
@@ -59,15 +86,11 @@ SharedMemory::SharedMemory(const GpuDevice &device, std::uint8_t *memory, std::u
                                .offset = 0,
                                .size = VK_WHOLE_SIZE};
   void *mapped = nullptr;
-  check(vkMapMemory2KHR(device.handle(), &map, &mapped),
+  check(vkMapMemory2KHR(device_.handle(), &map, &mapped),
         "put the graphics card's memory where the program has its own");
-  check(vkBindBufferMemory(device.handle(), buffer_, memory_, 0), "bind the program's memory");
-  const VkBufferDeviceAddressInfo address{
-      .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .pNext = nullptr, .buffer = buffer_};
-  address_ = vkGetBufferDeviceAddress(device.handle(), &address);
 }
 
-SharedMemory::~SharedMemory() {
+void SharedMemory::take_back() {
   const std::uint64_t pages = memory::host::allocate(size_);
   std::memcpy(reinterpret_cast<void *>(pages), place_, size_); // NOLINT(performance-no-int-to-ptr): a host address
   const VkMemoryUnmapInfoKHR unmap{.sType = VK_STRUCTURE_TYPE_MEMORY_UNMAP_INFO_KHR,
@@ -79,8 +102,24 @@ SharedMemory::~SharedMemory() {
   }
   memory::host::move(reinterpret_cast<std::uint64_t>(place_), pages, size_);
   memory::host::unreserve(pages, size_);
-  vkDestroyBuffer(device_.handle(), buffer_, nullptr);
-  vkFreeMemory(device_.handle(), memory_, nullptr);
+}
+
+void SharedMemory::import(std::uint32_t memory_types) {
+  constexpr auto kHostPages = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+  VkMemoryHostPointerPropertiesEXT pages{
+      .sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT, .pNext = nullptr, .memoryTypeBits = 0};
+  check(vkGetMemoryHostPointerPropertiesEXT(device_.handle(), kHostPages, place_, &pages),
+        "show the program's memory to the graphics driver");
+  const VkImportMemoryHostPointerInfoEXT import{.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT,
+                                                .pNext = &kAddressable,
+                                                .handleType = kHostPages,
+                                                .pHostPointer = place_};
+  const VkMemoryAllocateInfo allocation{.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                                        .pNext = &import,
+                                        .allocationSize = size_,
+                                        .memoryTypeIndex = memory_type(memory_types & pages.memoryTypeBits)};
+  check(vkAllocateMemory(device_.handle(), &allocation, nullptr, &memory_),
+        "give the program's memory to the graphics driver");
 }
 
 std::uint32_t SharedMemory::memory_type(std::uint32_t allowed) const {

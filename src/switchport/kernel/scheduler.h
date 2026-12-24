@@ -1,5 +1,6 @@
 #pragma once
 
+#include "switchport/kernel/alarm.h"
 #include "switchport/kernel/objects.h"
 #include "switchport/timeline/timeline.h"
 
@@ -114,7 +115,7 @@ private:
     std::uint64_t serial;
   };
   std::multimap<std::uint64_t, Deadline> deadlines_;
-  std::condition_variable timer_wake_;
+  Alarm timer_wake_;
   std::condition_variable worker_wake_;
   std::deque<std::function<void()>> work_;
   std::uint64_t next_thread_id_ = 1;

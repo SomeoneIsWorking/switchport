@@ -1,9 +1,12 @@
 #pragma once
 
+#include "switchport/memory/host_pages.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <vector>
 
 namespace switchport::memory {
 
@@ -106,6 +109,8 @@ private:
     }
   };
 
+  /// Room for one of the console's regions: at `wanted`, or later where the host system left enough.
+  [[nodiscard]] Range room(Range wanted) const;
   void split(std::uint64_t address);
   void merge(std::uint64_t base, std::uint64_t end);
   template <typename Change> void change(std::uint64_t base, std::uint64_t size, Change &&apply);
@@ -113,6 +118,7 @@ private:
   mutable std::mutex mutex_;
   std::map<std::uint64_t, State> blocks_;
   std::uint64_t committed_ = 0;
+  std::vector<host::Reservation> reserved_;
   Range whole_;
   Range code_;
   Range alias_;

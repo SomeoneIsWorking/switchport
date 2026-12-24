@@ -14,4 +14,4 @@ Comparison baseline: the console's own system software and graphics driver, as a
 | S006 | Controllers and keyboard | partial | S003 | G001 | Sparks of Hope played with the keyboard; the four right buttons go by place; a controller is not tried yet |
 | S009 | A window | verified | S004 | G001 | Sparks of Hope in a headless Gamescope: opens, F11 to full screen, closes, and says why it cannot start (`host/window.h`) |
 | S007 | Saves | partial | S003 | G001 | Sparks of Hope writes a save and lists it at the next start; loads it; an interrupted write is untried |
-| S008 | Windows | missing | S004 | G001 | |
+| S008 | Windows | partial | S004 | G001 | Sparks of Hope under Wine 11: title, a world, a battle; not yet on a real Windows PC, nor with NVIDIA or Intel graphics |

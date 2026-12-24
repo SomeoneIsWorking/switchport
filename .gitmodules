@@ -22,3 +22,6 @@
 [submodule "external/astc-encoder"]
 	path = external/astc-encoder
 	url = https://github.com/ARM-software/astc-encoder
+[submodule "external/mimalloc"]
+	path = external/mimalloc
+	url = https://github.com/microsoft/mimalloc.git

@@ -44,20 +44,38 @@ else()
 endif()
 add_subdirectory(external/astc-encoder EXCLUDE_FROM_ALL)
 
-find_package(Vulkan REQUIRED)
+# Only the headers: the driver is loaded while the program runs.
+find_package(VulkanHeaders CONFIG QUIET)
+if(NOT TARGET Vulkan::Headers)
+  find_package(Vulkan REQUIRED)
+endif()
 find_package(SDL3 REQUIRED CONFIG)
 find_package(Threads REQUIRED)
 
-set(SWITCHPORT_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/managed/lib" CACHE PATH
+if(WIN32)
+  set(SWITCHPORT_MANAGED_RUNTIME win-x64)
+  set(SWITCHPORT_MANAGED_SUFFIX dll)
+else()
+  set(SWITCHPORT_MANAGED_RUNTIME lib)
+  set(SWITCHPORT_MANAGED_SUFFIX so)
+endif()
+set(SWITCHPORT_MANAGED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/build/managed/${SWITCHPORT_MANAGED_RUNTIME}" CACHE PATH
     "Folder of the native libraries tools/build_managed.py publishes")
 
 foreach(library packages shaders)
   add_library(switchport_${library} SHARED IMPORTED GLOBAL)
+  set(switchport_library "${SWITCHPORT_MANAGED_DIR}/switchport_${library}.${SWITCHPORT_MANAGED_SUFFIX}")
+  # The MinGW linker takes a DLL as its own import library.
   set_target_properties(switchport_${library} PROPERTIES
-    IMPORTED_LOCATION "${SWITCHPORT_MANAGED_DIR}/switchport_${library}.so")
+    IMPORTED_LOCATION "${switchport_library}" IMPORTED_IMPLIB "${switchport_library}")
 endforeach()
 
 file(GLOB_RECURSE SWITCHPORT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/switchport/*.cpp")
+if(WIN32)
+  list(FILTER SWITCHPORT_SOURCES EXCLUDE REGEX "_posix\\.cpp$")
+else()
+  list(FILTER SWITCHPORT_SOURCES EXCLUDE REGEX "_windows\\.cpp$")
+endif()
 add_library(switchport STATIC ${SWITCHPORT_SOURCES})
 add_library(switchport::switchport ALIAS switchport)
 target_include_directories(switchport PUBLIC src PRIVATE external/dynarmic/src external/nvn external/volk)
@@ -68,3 +86,12 @@ target_link_libraries(switchport
   PUBLIC lucent::lucent Vulkan::Headers
   PRIVATE dynarmic opus astcdec-${SWITCHPORT_ASTC_CODE}-static SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS}
           switchport_packages switchport_shaders)
+if(WIN32)
+  # Translating code asks for millions of small pieces of memory, which the heap of Windows is slow at.
+  set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+  set(MI_BUILD_OBJECT OFF CACHE BOOL "" FORCE)
+  set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(MI_OVERRIDE OFF CACHE BOOL "" FORCE)
+  add_subdirectory(external/mimalloc EXCLUDE_FROM_ALL)
+  target_link_libraries(switchport PRIVATE mimalloc-static)
+endif()

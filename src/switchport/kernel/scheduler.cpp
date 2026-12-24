@@ -70,7 +70,7 @@ void Scheduler::shut_down() {
       }
       core_wake_[core].notify_all();
     }
-    timer_wake_.notify_all();
+    timer_wake_.ring();
     worker_wake_.notify_all();
   }
   for (std::thread &thread : host_threads_) {
@@ -201,7 +201,7 @@ void Scheduler::begin_wait(Thread &thread, WaitReason reason, std::int64_t timeo
     const auto entry = deadlines_.emplace(now_nanoseconds() + static_cast<std::uint64_t>(timeout),
                                           Deadline{&thread, thread.wait_serial});
     if (entry == deadlines_.begin()) {
-      timer_wake_.notify_one();
+      timer_wake_.ring();
     }
   }
   stop_core_(static_cast<std::size_t>(thread.core));
@@ -281,7 +281,7 @@ void Scheduler::timer_loop() {
       until =
           std::min(until, std::chrono::steady_clock::time_point(std::chrono::nanoseconds(deadlines_.begin()->first)));
     }
-    timer_wake_.wait_until(lock, until);
+    timer_wake_.sleep_until(lock, until);
   }
 }
 

@@ -16,8 +16,6 @@ namespace {
 constexpr std::array kDeviceExtensions = {
     VK_EXT_SHADER_OBJECT_EXTENSION_NAME,
     VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME,
-    VK_KHR_MAP_MEMORY_2_EXTENSION_NAME,
-    VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME,
     VK_EXT_ROBUSTNESS_2_EXTENSION_NAME,
     VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME,
     VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME,
@@ -28,6 +26,10 @@ constexpr std::array kDeviceExtensions = {
     VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME,
     VK_KHR_SWAPCHAIN_EXTENSION_NAME,
 };
+/// One of the two groups is needed, `SharedPages` says for what.
+constexpr std::array kPlacedPagesExtensions = {VK_KHR_MAP_MEMORY_2_EXTENSION_NAME,
+                                               VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME};
+constexpr std::array kImportedPagesExtensions = {VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME};
 
 /// The optional features asked for, as one chain.
 struct FeatureChain {
@@ -67,30 +69,55 @@ struct FeatureChain {
     link(provoking_vertex, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT);
     link(list_restart, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIMITIVE_TOPOLOGY_LIST_RESTART_FEATURES_EXT);
     link(divisors, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT);
-    link(placed_maps, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
     link(small_indices, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES_EXT);
+    link(placed_maps, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
   }
   FeatureChain(const FeatureChain &) = delete;
   FeatureChain &operator=(const FeatureChain &) = delete;
+
+  /// A device opened without the extension must not be asked for its features; they are the chain's last.
+  void leave_out_placed_maps() {
+    small_indices.pNext = nullptr;
+  }
 };
 
-bool has_extensions(VkPhysicalDevice device) {
+std::vector<VkExtensionProperties> extensions_of(VkPhysicalDevice device) {
   std::uint32_t count = 0;
   vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
   std::vector<VkExtensionProperties> found(count);
   vkEnumerateDeviceExtensionProperties(device, nullptr, &count, found.data());
-  bool complete = true;
+  return found;
+}
+
+bool has(std::span<const VkExtensionProperties> extensions, std::string_view name) {
+  return std::ranges::any_of(extensions, [name](const VkExtensionProperties &extension) {
+    return name == extension.extensionName;
+  });
+}
+
+bool has_all(std::span<const VkExtensionProperties> extensions, std::span<const char *const> names) {
+  return std::ranges::all_of(names, [extensions](const char *name) {
+    return has(extensions, name);
+  });
+}
+
+bool has_extensions(VkPhysicalDevice device) {
+  const std::vector<VkExtensionProperties> found = extensions_of(device);
+  std::string missing;
   for (const std::string_view name : kDeviceExtensions) {
-    if (std::ranges::none_of(found, [name](const VkExtensionProperties &extension) {
-          return name == extension.extensionName;
-        })) {
-      VkPhysicalDeviceProperties properties;
-      vkGetPhysicalDeviceProperties(device, &properties);
-      lucent::info("gpu", "{} lacks {}", properties.deviceName, name);
-      complete = false;
+    if (!has(found, name)) {
+      missing.append(" ").append(name);
     }
   }
-  return complete;
+  if (!has_all(found, kPlacedPagesExtensions) && !has_all(found, kImportedPagesExtensions)) {
+    missing.append(" ").append(kImportedPagesExtensions.front());
+  }
+  if (!missing.empty()) {
+    VkPhysicalDeviceProperties properties;
+    vkGetPhysicalDeviceProperties(device, &properties);
+    lucent::info("gpu", "{} lacks{}", properties.deviceName, missing);
+  }
+  return missing.empty();
 }
 
 int preference(VkPhysicalDeviceType type) {
@@ -195,11 +222,24 @@ void GpuDevice::create_device() {
   FeatureChain features;
   vkGetPhysicalDeviceFeatures2(physical_, &features.base);
   if (features.shader_object.shaderObject == VK_FALSE || features.descriptor_buffer.descriptorBuffer == VK_FALSE ||
-      features.robustness.nullDescriptor == VK_FALSE || features.placed_maps.memoryMapPlaced == VK_FALSE ||
-      features.placed_maps.memoryUnmapReserve == VK_FALSE) {
-    throw std::runtime_error("the graphics driver lacks shader objects, descriptor buffers, null descriptors or memory "
-                             "at chosen addresses: update it");
+      features.robustness.nullDescriptor == VK_FALSE) {
+    throw std::runtime_error(
+        "the graphics driver lacks shader objects, descriptor buffers or null descriptors: update it");
   }
+  const std::vector<VkExtensionProperties> found = extensions_of(physical_);
+  std::vector<const char *> extensions(kDeviceExtensions.begin(), kDeviceExtensions.end());
+  if (has_all(found, kPlacedPagesExtensions) && features.placed_maps.memoryMapPlaced != VK_FALSE &&
+      features.placed_maps.memoryUnmapReserve != VK_FALSE) {
+    shared_pages_ = SharedPages::Placed;
+    extensions.insert(extensions.end(), kPlacedPagesExtensions.begin(), kPlacedPagesExtensions.end());
+  } else if (has_all(found, kImportedPagesExtensions)) {
+    shared_pages_ = SharedPages::Imported;
+    extensions.insert(extensions.end(), kImportedPagesExtensions.begin(), kImportedPagesExtensions.end());
+    features.leave_out_placed_maps();
+  } else {
+    throw std::runtime_error("the graphics driver cannot share memory with the program: update it");
+  }
+  lucent::info("gpu", "the program's memory is {}", shared_pages_ == SharedPages::Placed ? "placed" : "imported");
   features.base.features.robustBufferAccess = VK_TRUE;
   features.descriptor_buffer.descriptorBufferCaptureReplay = VK_FALSE;
   features.vulkan12.bufferDeviceAddressCaptureReplay = VK_FALSE;
@@ -219,8 +259,8 @@ void GpuDevice::create_device() {
                                 .pQueueCreateInfos = &queue,
                                 .enabledLayerCount = 0,
                                 .ppEnabledLayerNames = nullptr,
-                                .enabledExtensionCount = static_cast<std::uint32_t>(kDeviceExtensions.size()),
-                                .ppEnabledExtensionNames = kDeviceExtensions.data(),
+                                .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
+                                .ppEnabledExtensionNames = extensions.data(),
                                 .pEnabledFeatures = nullptr};
   check(vkCreateDevice(physical_, &info, nullptr, &device_), "open the graphics card");
   volkLoadDevice(device_);

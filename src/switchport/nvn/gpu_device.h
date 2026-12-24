@@ -14,6 +14,14 @@ namespace switchport::nvn {
 /// Throws `std::runtime_error` naming `what` unless the call succeeded.
 void check(VkResult result, const char *what);
 
+/// How the program and the graphics card come to use the same bytes.
+enum class SharedPages : std::uint8_t {
+  /// Vulkan memory takes the place of the program's pages (VK_EXT_map_memory_placed).
+  Placed,
+  /// The driver takes the program's own pages (VK_EXT_external_memory_host), where it cannot place memory: on Windows.
+  Imported,
+};
+
 /// The Vulkan device everything here draws with.
 class GpuDevice {
 public:
@@ -46,6 +54,9 @@ public:
   [[nodiscard]] const VkPhysicalDeviceDescriptorBufferPropertiesEXT &descriptor_sizes() const {
     return descriptor_;
   }
+  [[nodiscard]] SharedPages shared_pages() const {
+    return shared_pages_;
+  }
   [[nodiscard]] std::uint32_t subgroup_size() const {
     return subgroup_size_;
   }
@@ -69,6 +80,7 @@ private:
   VkPhysicalDeviceLimits limits_{};
   VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_{};
   std::uint32_t subgroup_size_ = 0;
+  SharedPages shared_pages_ = SharedPages::Placed;
 };
 
 /// A buffer the renderer owns, with its address and, when the CPU can write it, its mapping.
