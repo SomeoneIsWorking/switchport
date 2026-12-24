@@ -4,6 +4,7 @@
 #include "switchport/nvn/commands.h"
 #include "switchport/nvn/descriptor_layout.h"
 #include "switchport/nvn/formats.h"
+#include "switchport/nvn/shader_sections.h"
 
 #include <array>
 #include <cstdint>
@@ -62,9 +63,6 @@ struct SlotKinds final : BoundSlots {
   std::array<std::uint16_t, kImageSlots> images{};
   std::array<std::uint8_t, kImageSlots> image_formats{};
 };
-
-/// Components of the 32 vectors one stage hands to the next: a bit each, four per vector.
-using VaryingMask = std::array<std::uint32_t, 4>;
 
 /// State outside a shader's code that its translation depends on.
 struct ShaderState {
@@ -161,7 +159,6 @@ public:
 
   /// A stage from its control section and code; null when they are not a shader.
   ShaderCode *intern(const std::uint8_t *control, const std::uint8_t *code);
-  [[nodiscard]] static std::uint32_t code_bytes(const std::uint8_t *control);
   const ProgramInfo *add_program(const ProgramInfo &program);
 
   /// The translation that fits what is bound, made now if there is none; null when it cannot be translated.

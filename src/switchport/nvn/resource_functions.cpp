@@ -714,7 +714,7 @@ void add_programs(Functions &f, DriverContext c) {
     bool complete = true;
     for (int i = 0; i < count; ++i) {
       const std::uint8_t *control = control_of(stages[i]);
-      const std::uint8_t *code = c.renderer.pools().memory(code_of(stages[i]), ShaderStore::code_bytes(control));
+      const std::uint8_t *code = c.renderer.pools().memory(code_of(stages[i]), shader_code_bytes(control));
       ShaderCode *stage = c.renderer.shaders().intern(control, code);
       if (stage == nullptr) {
         complete = false;

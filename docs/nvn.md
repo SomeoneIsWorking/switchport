@@ -26,6 +26,9 @@ function working on the program's own NVN objects (`nvn/objects.h`).
   it: for a pool in the CPU's cache after a flush of that part (`nvn/flush_counts.h`), for one outside it once a frame. An image the GPU wrote goes back to storage at the end of the batch when the CPU may read it.
 - Textures of different formats or shapes at one storage have an image each. Before one is used it takes over the first
   level of the image written last, if both hold the same rows of bytes.
+- A shader comes as a control section and code (`nvn/shader_sections.h`). SDK 4 puts no header in front of compute code, later ones 256
+  bytes with a mark; the control section names the stage in both.
+
 - Descriptor pools hold this driver's own 32 bytes in each slot of the guest's memory.
 
 - ASTC is decoded to RGBA8 on the processor (`nvn/astc_decoder.h`) where the graphics card has none.

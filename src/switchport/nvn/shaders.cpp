@@ -80,57 +80,7 @@ enum HostFeature : std::uint32_t {
   kHostLayerFromVertex = 32,
 };
 
-// Offsets in a control section.
-constexpr std::size_t kControlConstants = 0x700;
-constexpr std::size_t kControlCodeBytes = 0x704;
-constexpr std::size_t kControlEarlyTests = 0x718;
-constexpr std::size_t kControlWorkgroup = 0x748;
-constexpr std::size_t kControlSharedMemory = 0x754;
-constexpr std::uint32_t kControlMagic = 0x98761234;
-constexpr std::uint32_t kGraphicsMagic = 0x12345678;
-constexpr std::uint32_t kComputeMagic = 0x12345679;
-constexpr std::size_t kCodeHeader = 0x30;
-/// The hardware's own header in front of the instructions of graphics stages.
-constexpr std::size_t kProgramHeader = 0x50;
-constexpr std::size_t kHeaderInputs = 0x18;
-constexpr std::size_t kHeaderOutputs = 0x36;
-constexpr std::size_t kComputeCode = 0x100;
-constexpr std::uint32_t kLargestCode = 1U << 24;
 constexpr std::int32_t kLocalMemory = 0x1000;
-
-template <typename Value> Value read(const std::uint8_t *data, std::size_t offset) {
-  Value value;
-  std::memcpy(&value, data + offset, sizeof(value));
-  return value;
-}
-
-/// The stage a graphics shader's own header names.
-NVNshaderStage stage_of(std::uint32_t header) {
-  switch (header >> 10 & 0xF) {
-  case 2:
-    return NVN_SHADER_STAGE_TESS_CONTROL;
-  case 3:
-    return NVN_SHADER_STAGE_TESS_EVALUATION;
-  case 4:
-    return NVN_SHADER_STAGE_GEOMETRY;
-  case 5:
-    return NVN_SHADER_STAGE_FRAGMENT;
-  default:
-    return NVN_SHADER_STAGE_VERTEX;
-  }
-}
-
-/// The vectors a fragment shader reads, from its header: two bits of interpolation per component.
-VaryingMask fragment_inputs(const std::uint8_t *header) {
-  const auto modes = read<std::array<std::uint64_t, 4>>(header, kHeaderInputs);
-  VaryingMask result{};
-  for (std::size_t component = 0; component < 128; ++component) {
-    if ((modes.at(component / 32) >> component % 32 * 2 & 3) != 0) {
-      result.at(component / 32) |= 1U << component % 32;
-    }
-  }
-  return result;
-}
 
 VkShaderStageFlagBits vulkan_stage(NVNshaderStage stage) {
   switch (stage) {
@@ -311,31 +261,14 @@ void ShaderStore::remember(const history::Files &files) {
   }
 }
 
-std::uint32_t ShaderStore::code_bytes(const std::uint8_t *control) {
-  return control != nullptr && read<std::uint32_t>(control, 0) == kControlMagic
-             ? read<std::uint32_t>(control, kControlCodeBytes)
-             : 0;
-}
-
 ShaderCode *ShaderStore::intern(const std::uint8_t *control, const std::uint8_t *code) {
-  const std::uint32_t bytes = code_bytes(control);
-  const std::size_t smallest =
-      code != nullptr && read<std::uint32_t>(code, 0) == kComputeMagic ? kComputeCode : kCodeHeader + kProgramHeader;
-  if (code == nullptr || bytes <= smallest || bytes > kLargestCode) {
-    lucent::error("nvn",
-                  "a shader's control section or code is not one: {} bytes of code, first {:#x}",
-                  bytes,
-                  code == nullptr ? 0 : read<std::uint32_t>(code, 0));
+  const std::optional<ShaderSections> sections = read_shader(control, code);
+  if (!sections) {
     return nullptr;
   }
-  const std::uint32_t magic = read<std::uint32_t>(code, 0);
-  if (magic != kGraphicsMagic && magic != kComputeMagic) {
-    lucent::error("nvn", "a shader's code starts with {:#x}", magic);
-    return nullptr;
-  }
-  const bool compute = magic == kComputeMagic;
-  std::uint64_t hash = memory::content_hash(code, bytes);
-  hash = memory::content_hash(control + kControlConstants, kControlSharedMemory + 4 - kControlConstants, hash);
+  std::uint64_t hash = memory::content_hash(code, shader_code_bytes(control));
+  const std::span<const std::uint8_t> settings = shader_settings(control);
+  hash = memory::content_hash(settings.data(), settings.size(), hash);
 
   const std::lock_guard lock(mutex_);
   auto &known = codes_[hash];
@@ -344,22 +277,15 @@ ShaderCode *ShaderStore::intern(const std::uint8_t *control, const std::uint8_t 
   }
   known = std::make_unique<ShaderCode>();
   known->hash = hash;
-  known->stage = compute ? NVN_SHADER_STAGE_COMPUTE : stage_of(read<std::uint32_t>(code, kCodeHeader));
-  const std::uint32_t constants = std::min(read<std::uint32_t>(control, kControlConstants), bytes);
-  known->code.assign(code + (compute ? kComputeCode : kCodeHeader), code + bytes);
+  known->stage = sections->stage;
+  known->code.assign(sections->code.begin(), sections->code.end());
   known->code.resize((known->code.size() + 7) / 8 * 8);
-  known->constants.assign(code + constants, code + bytes);
-  if (known->stage == NVN_SHADER_STAGE_FRAGMENT) {
-    known->reads = fragment_inputs(code + kCodeHeader);
-  } else if (!compute) {
-    known->reads = read<VaryingMask>(code + kCodeHeader, kHeaderInputs);
-    known->writes = read<VaryingMask>(code + kCodeHeader, kHeaderOutputs);
-  }
-  if (compute) {
-    known->workgroup = read<std::array<std::int32_t, 3>>(control, kControlWorkgroup);
-    known->shared_memory = read<std::int32_t>(control, kControlSharedMemory);
-  }
-  known->early_depth_test = read<std::uint32_t>(control, kControlEarlyTests) != 0;
+  known->constants.assign(sections->constants.begin(), sections->constants.end());
+  known->reads = sections->reads;
+  known->writes = sections->writes;
+  known->workgroup = sections->workgroup;
+  known->shared_memory = sections->shared_memory;
+  known->early_depth_test = sections->early_depth_test;
   lucent::debug("first", "{} loaded {} {:016x}", cpu::system_tick(), static_cast<int>(known->stage), hash);
   if (history_ != nullptr) {
     history_->loaded(*known);

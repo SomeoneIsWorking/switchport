@@ -97,6 +97,13 @@ if(WIN32)
 endif()
 
 # Maintainer tools, built only when named.
+enable_testing()
+add_executable(switchport_tests EXCLUDE_FROM_ALL tests/shader_sections_test.cpp)
+target_compile_options(switchport_tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_include_directories(switchport_tests SYSTEM PRIVATE external/nvn)
+target_link_libraries(switchport_tests PRIVATE switchport)
+add_test(NAME switchport_tests COMMAND switchport_tests)
+
 foreach(tool replay_translation merge_history)
   add_executable(switchport_${tool} EXCLUDE_FROM_ALL tools/${tool}.cpp)
   target_compile_options(switchport_${tool} PRIVATE -Wall -Wextra -Wpedantic -Werror)
