@@ -102,6 +102,8 @@ void add_device(Functions &f, DriverContext c) {
     return static_cast<std::uint64_t>(counter->timestamp);
   });
   f.add("nvnDeviceFinalizeCommandHandle", [](NVNdevice *, NVNcommandHandle) {});
+  // What the graphics card still uses outlives its object here, so nothing is put off.
+  f.add("nvnDeviceApplyDeferredFinalizes", [](NVNdevice *, int) {});
   f.add("nvnDeviceInstallDebugCallback", [](NVNdevice *, std::uint64_t, void *, std::uint32_t) {});
   f.add("nvnDeviceGenerateDebugDomainId",
         [next = std::make_shared<std::atomic<int>>(0)](const NVNdevice *, const char *) {
@@ -449,6 +451,23 @@ template <typename Guest, typename Setup> void add_window_fields(Functions &f, c
   });
 }
 
+/// Picks the window's next picture; the program goes on once it is off the screen. Both ways to ask have 0 for success.
+void acquire_texture(DriverContext c, cpu::Core &core, WindowRecord &window, int &index) {
+  const auto count = static_cast<std::uint32_t>(std::max(active_textures(window.setup), 1));
+  const std::uint32_t picked = window.next_texture % count;
+  window.next_texture = (picked + 1) % count;
+  index = static_cast<int>(picked);
+  const Presenter::Clock::time_point free = c.presenter.free_at(picked);
+  if (free <= Presenter::Clock::now()) {
+    core.set_x(0, NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS);
+    return;
+  }
+  c.process.scheduler().run_on_host(c.process.current(core), [free] {
+    std::this_thread::sleep_until(free);
+    return kernel::WakeValues{.x0 = NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS};
+  });
+}
+
 void add_windows(Functions &f, DriverContext c) {
   const auto builder_setup = [](NVNwindowBuilder *builder) -> WindowBuilderRecord & {
     return *record<WindowBuilderRecord>(builder);
@@ -512,22 +531,16 @@ void add_windows(Functions &f, DriverContext c) {
     auto &window = *record<WindowRecord>(reader.next<NVNwindow *>());
     auto *sync = reader.next<NVNsync *>();
     auto *index = reader.next<int *>();
-    const auto count = static_cast<std::uint32_t>(std::max(active_textures(window.setup), 1));
-    const std::uint32_t picked = window.next_texture % count;
-    window.next_texture = (picked + 1) % count;
-    *index = static_cast<int>(picked);
     if (sync != nullptr) {
       record<SyncRecord>(sync)->ticket = 0;
     }
-    const Presenter::Clock::time_point free = c.presenter.free_at(picked);
-    if (free <= Presenter::Clock::now()) {
-      core.set_x(0, NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS);
-      return;
-    }
-    c.process.scheduler().run_on_host(c.process.current(core), [free] {
-      std::this_thread::sleep_until(free);
-      return kernel::WakeValues{.x0 = NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS};
-    });
+    acquire_texture(c, core, window, *index);
+  });
+  f.add_raw("nvnQueueAcquireTexture", [c](cpu::Core &core) {
+    ArgumentReader reader(core);
+    reader.next<NVNqueue *>();
+    auto &window = *record<WindowRecord>(reader.next<NVNwindow *>());
+    acquire_texture(c, core, window, *reader.next<int *>());
   });
 }
 
