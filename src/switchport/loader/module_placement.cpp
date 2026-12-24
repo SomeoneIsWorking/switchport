@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstring>
+#include <format>
 #include <stdexcept>
 #include <string_view>
 
@@ -66,6 +67,14 @@ std::vector<PlacedModule> place_modules(const GamePackages &packages, memory::Ad
     throw std::runtime_error("the packages have no program modules");
   }
   return modules;
+}
+
+std::string code_identity(const std::vector<PlacedModule> &modules) {
+  std::string identity;
+  for (const PlacedModule &module : modules) {
+    identity += std::format("{} {} {:x}\n", module.name, module.build_id, module.base);
+  }
+  return identity;
 }
 
 } // namespace switchport::loader

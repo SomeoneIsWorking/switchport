@@ -1,6 +1,7 @@
 #include "switchport/nvn/shader_history.h"
 
 #include "switchport/memory/content_hash.h"
+#include "switchport/nvn/shader_record.h"
 
 #include <lucent/log.h>
 
@@ -62,6 +63,12 @@ std::optional<RecordedShader> read_header(std::span<const std::uint8_t> record) 
   return header;
 }
 
+history::Record write_header(const RecordedShader &header) {
+  history::Record record(sizeof(header));
+  std::memcpy(record.data(), &header, sizeof(header));
+  return record;
+}
+
 Shader read_shader(const RecordedShader &header, std::span<const std::uint8_t> record) {
   const auto code = record.subspan(sizeof(header), header.code_bytes);
   const auto constants = record.subspan(sizeof(header) + header.code_bytes, header.constant_bytes);
@@ -103,40 +110,93 @@ std::uint64_t identity_of(RecordedShader header, const ShaderVariant &variant) {
 
 } // namespace
 
-ShaderHistory::ShaderHistory(const std::filesystem::path &file, Translate translate)
-    : file_(file, kFormat), translate_(std::move(translate)), records_(file_.take_records()) {
-  for (const history::Record &record : records_) {
+std::optional<history::Record> without_code(const history::Record &record) {
+  auto header = read_header(record);
+  if (!header) {
+    return std::nullopt;
+  }
+  header->code_bytes = 0;
+  header->constant_bytes = 0;
+  return write_header(*header);
+}
+
+std::optional<std::uint64_t> identity_of(const history::Record &record) {
+  const auto header = read_header(record);
+  return header ? std::optional(header->identity) : std::nullopt;
+}
+
+ShaderHistory::ShaderHistory(const history::Files &files, Translate translate)
+    : file_(files.own, kFormat), translate_(std::move(translate)) {
+  for (history::Record &record : file_.take_records()) {
     if (const auto header = read_header(record)) {
       written_.insert(header->identity);
+      jobs_.push_back({.record = std::move(record), .code = nullptr});
     }
   }
-  lucent::info("shader", "{} shaders from earlier runs to prepare", records_.size());
+  std::size_t shipped_shaders = 0;
+  if (auto shipped = history::read_records(files.shipped); shipped && shipped->key == history::hash_key(kFormat)) {
+    for (history::Record &record : shipped->records) {
+      if (const auto header = read_header(record); header && !written_.contains(header->identity)) {
+        shipped_[header->hash].push_back(std::move(record));
+        ++shipped_shaders;
+      }
+    }
+  }
+  lucent::info("shader",
+               "to prepare: {} shaders of earlier runs, and {} the port knows when the game loads them",
+               jobs_.size(),
+               shipped_shaders);
   // The first pictures need them within seconds, and most of the time is the graphics driver's.
   const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency() / 4, 1, 4);
-  for (std::size_t i = 0; i < std::min(threads, records_.size()); ++i) {
+  for (std::size_t i = 0; i < threads; ++i) {
     threads_.emplace_back([this](const std::stop_token &stop) {
-      prepare(stop);
+      work(stop);
     });
   }
 }
 
-void ShaderHistory::prepare(const std::stop_token &stop) {
-  SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
-  while (!stop.stop_requested()) {
-    const std::size_t next = next_.fetch_add(1);
-    if (next >= records_.size()) {
+void ShaderHistory::loaded(const ShaderCode &code) {
+  {
+    const std::lock_guard lock(mutex_);
+    const auto found = shipped_.find(code.hash);
+    if (found == shipped_.end()) {
       return;
     }
-    const history::Record &record = records_[next];
-    const auto header = read_header(record);
-    if (!header) {
-      continue;
+    for (history::Record &record : found->second) {
+      jobs_.push_back({.record = std::move(record), .code = &code});
     }
-    const Shader shader = read_shader(*header, record);
-    auto variant = translate_(shader.code, shader.state, shader.slots);
-    const std::lock_guard lock(mutex_);
-    prepared_[header->hash].push_back(std::move(variant));
+    shipped_.erase(found);
   }
+  more_.notify_all();
+}
+
+void ShaderHistory::work(const std::stop_token &stop) {
+  SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+  std::unique_lock lock(mutex_);
+  while (more_.wait(lock, stop, [this] {
+    return !jobs_.empty();
+  }) && !stop.stop_requested()) {
+    const Job job = std::move(jobs_.front());
+    jobs_.pop_front();
+    lock.unlock();
+    prepare(job);
+    lock.lock();
+  }
+}
+
+void ShaderHistory::prepare(const Job &job) {
+  const auto header = read_header(job.record);
+  if (!header) {
+    return;
+  }
+  const Shader shader = read_shader(*header, job.record);
+  const ShaderCode &code = job.code == nullptr ? shader.code : *job.code;
+  auto variant = translate_(code, shader.state, shader.slots);
+  if (job.code != nullptr) {
+    add(code, *variant, shader.slots);
+  }
+  const std::lock_guard lock(mutex_);
+  prepared_[header->hash].push_back(std::move(variant));
 }
 
 ShaderHistory::Variants ShaderHistory::take(std::uint64_t hash) {
@@ -162,11 +222,13 @@ void ShaderHistory::add(const ShaderCode &code, const ShaderVariant &variant, co
                         .images = slots.images,
                         .image_formats = slots.image_formats};
   header.identity = identity_of(header, variant);
-  if (!written_.insert(header.identity).second) {
-    return;
+  {
+    const std::lock_guard lock(mutex_);
+    if (!written_.insert(header.identity).second) {
+      return;
+    }
   }
-  history::Record record(sizeof(header));
-  std::memcpy(record.data(), &header, sizeof(header));
+  history::Record record = write_header(header);
   record.insert(record.end(), code.code.begin(), code.code.end());
   record.insert(record.end(), code.constants.begin(), code.constants.end());
   file_.append(record);

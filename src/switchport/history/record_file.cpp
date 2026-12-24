@@ -5,8 +5,10 @@
 #include <lucent/log.h>
 
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -34,56 +36,77 @@ Record read_file(const std::filesystem::path &path) {
   return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
-} // namespace
-
-RecordFile::RecordFile(std::filesystem::path path, std::string_view key) : path_(std::move(path)) {
-  const std::uint64_t key_hash = memory::content_hash(key.data(), key.size());
-  const Record file = read_file(path_);
-  const std::size_t sound = read(file, key_hash);
-  std::error_code error;
-  if (sound != 0) {
-    if (sound != file.size()) {
-      std::filesystem::resize_file(path_, sound, error);
-    }
-  } else {
-    std::filesystem::create_directories(path_.parent_path(), error);
-    std::ofstream fresh(path_, std::ios::binary | std::ios::trunc);
-    write_header(fresh, FileHeader{.key = key_hash});
-    if (!fresh) {
-      error = std::make_error_code(std::errc::io_error);
-    }
-  }
-  if (error) {
-    lucent::warn("history", "{} cannot be written: {}", path_.string(), error.message());
-    path_.clear();
-  }
+void write_record(std::ostream &file, std::span<const std::uint8_t> record) {
+  write_header(file, RecordHeader{.bytes = record.size(), .hash = memory::content_hash(record.data(), record.size())});
+  file.write(reinterpret_cast<const char *>(record.data()), static_cast<std::streamsize>(record.size()));
 }
 
-std::size_t RecordFile::read(std::span<const std::uint8_t> file, std::uint64_t key) {
+} // namespace
+
+std::uint64_t hash_key(std::string_view key) {
+  return memory::content_hash(key.data(), key.size());
+}
+
+std::optional<Records> read_records(const std::filesystem::path &path) {
+  const Record content = read_file(path);
+  const std::span<const std::uint8_t> file(content);
   FileHeader header;
   if (file.size() < sizeof(header)) {
-    return 0;
+    return std::nullopt;
   }
   std::memcpy(&header, file.data(), sizeof(header));
-  if (header.magic != kMagic || header.key != key) {
-    return 0;
+  if (header.magic != kMagic) {
+    return std::nullopt;
   }
-  std::size_t sound = sizeof(header);
+  Records result{.key = header.key, .records = {}, .sound_bytes = sizeof(header)};
   RecordHeader record;
-  while (file.size() - sound >= sizeof(record)) {
-    std::memcpy(&record, &file[sound], sizeof(record));
-    const auto rest = file.subspan(sound + sizeof(record));
+  while (file.size() - result.sound_bytes >= sizeof(record)) {
+    std::memcpy(&record, &file[result.sound_bytes], sizeof(record));
+    const auto rest = file.subspan(result.sound_bytes + sizeof(record));
     if (record.bytes > rest.size()) {
       break;
     }
-    const auto content = rest.first(record.bytes);
-    if (memory::content_hash(content.data(), content.size()) != record.hash) {
+    const auto bytes = rest.first(record.bytes);
+    if (memory::content_hash(bytes.data(), bytes.size()) != record.hash) {
       break;
     }
-    records_.emplace_back(content.begin(), content.end());
-    sound += sizeof(record) + content.size();
+    result.records.emplace_back(bytes.begin(), bytes.end());
+    result.sound_bytes += sizeof(record) + bytes.size();
   }
-  return sound;
+  return result;
+}
+
+void write_records(const std::filesystem::path &path, const Records &records) {
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  write_header(file, FileHeader{.key = records.key});
+  for (const Record &record : records.records) {
+    write_record(file, record);
+  }
+  if (!file.flush()) {
+    throw std::runtime_error(std::format("cannot write {}", path.string()));
+  }
+}
+
+RecordFile::RecordFile(std::filesystem::path path, std::string_view key) : path_(std::move(path)) {
+  const std::uint64_t key_hash = hash_key(key);
+  std::error_code error;
+  if (auto known = read_records(path_); known && known->key == key_hash) {
+    records_ = std::move(known->records);
+    // What follows damage can never be read again, so new records go in its place.
+    std::filesystem::resize_file(path_, known->sound_bytes, error);
+    if (error) {
+      lucent::warn("history", "{} cannot be written: {}", path_.string(), error.message());
+      path_.clear();
+    }
+    return;
+  }
+  std::filesystem::create_directories(path_.parent_path(), error);
+  try {
+    write_records(path_, {.key = key_hash, .records = {}});
+  } catch (const std::runtime_error &failure) {
+    lucent::warn("history", "{}", failure.what());
+    path_.clear();
+  }
 }
 
 std::vector<Record> RecordFile::take_records() {
@@ -96,8 +119,7 @@ void RecordFile::append(std::span<const std::uint8_t> record) {
     return;
   }
   std::ofstream file(path_, std::ios::binary | std::ios::app);
-  write_header(file, RecordHeader{.bytes = record.size(), .hash = memory::content_hash(record.data(), record.size())});
-  file.write(reinterpret_cast<const char *>(record.data()), static_cast<std::streamsize>(record.size()));
+  write_record(file, record);
   if (!file.flush()) {
     lucent::warn("history", "{} cannot be written any more", path_.string());
     path_.clear();

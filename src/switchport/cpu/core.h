@@ -1,11 +1,11 @@
 #pragma once
 
+#include "switchport/history/files.h"
 #include "switchport/memory/address_space.h"
 
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <filesystem>
 #include <memory>
 #include <string_view>
 
@@ -62,9 +62,9 @@ public:
   /// Translates the block at a location, as the channel `first` logs it, without running it. False when it was there
   /// already. Callable from any thread.
   bool translate(std::uint64_t location);
-  /// Translates in the background what earlier runs with this `file` reached, and adds what this one does. `key` names
-  /// the code. Call when the code is in place and before the cores run.
-  void remember(const std::filesystem::path &file, std::string_view key);
+  /// Translates in the background what earlier runs reached, and writes down what this one does. `key` names the code.
+  /// Call when the code is in place and before the cores run.
+  void remember(const history::Files &files, std::string_view key);
   /// Callable from any thread.
   void invalidate(std::uint64_t base, std::uint64_t size);
   /// Bytes of this machine's code so far.

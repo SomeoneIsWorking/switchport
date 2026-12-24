@@ -1,5 +1,6 @@
 #pragma once
 
+#include "switchport/history/files.h"
 #include "switchport/nvn/commands.h"
 #include "switchport/nvn/descriptor_layout.h"
 #include "switchport/nvn/formats.h"
@@ -154,7 +155,7 @@ public:
     folder_ = std::move(folder);
   }
   /// Prepares in the background what earlier runs with this file translated, and adds what this one does.
-  void remember(const std::filesystem::path &file);
+  void remember(const history::Files &files);
   ShaderStore(const ShaderStore &) = delete;
   ShaderStore &operator=(const ShaderStore &) = delete;
 

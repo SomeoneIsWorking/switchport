@@ -302,10 +302,10 @@ ShaderStore::~ShaderStore() {
   }
 }
 
-void ShaderStore::remember(const std::filesystem::path &file) {
-  if (!file.empty()) {
+void ShaderStore::remember(const history::Files &files) {
+  if (!files.own.empty()) {
     history_ = std::make_unique<ShaderHistory>(
-        file, [this](const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) {
+        files, [this](const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) {
           return translate(code, state, slots);
         });
   }
@@ -360,6 +360,10 @@ ShaderCode *ShaderStore::intern(const std::uint8_t *control, const std::uint8_t 
     known->shared_memory = read<std::int32_t>(control, kControlSharedMemory);
   }
   known->early_depth_test = read<std::uint32_t>(control, kControlEarlyTests) != 0;
+  lucent::debug("first", "{} loaded {} {:016x}", cpu::system_tick(), static_cast<int>(known->stage), hash);
+  if (history_ != nullptr) {
+    history_->loaded(*known);
+  }
   return known.get();
 }
 

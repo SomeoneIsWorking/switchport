@@ -25,4 +25,7 @@ struct PlacedModule {
 /// Throws `std::runtime_error` when the packages have none.
 [[nodiscard]] std::vector<PlacedModule> place_modules(const GamePackages &packages, memory::AddressSpace &memory);
 
+/// The same for the same code at the same addresses.
+[[nodiscard]] std::string code_identity(const std::vector<PlacedModule> &modules);
+
 } // namespace switchport::loader

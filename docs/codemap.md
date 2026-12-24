@@ -21,3 +21,4 @@ Dependencies point down this list: a module uses only those below it.
 | `managed/shaders` | Native library over the shader translator | `ShaderExports.cs` |
 | `managed/packagetool` | Maintainer tool: look inside packages | `--help` |
 | `tools/replay_translation.cpp` | Maintainer tool: a recorded run's translation without the game | `--help` |
+| `tools/merge_history.cpp` | Maintainer tool: the lists a port brings, from the history folders of runs | `--help` |

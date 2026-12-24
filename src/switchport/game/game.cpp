@@ -48,7 +48,9 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
                                                packages_,
                                                controllers);
   const auto history = [&](std::string_view name) {
-    return options.history_folder.empty() ? std::filesystem::path() : options.history_folder / name;
+    return options.history_folder.empty()
+               ? history::Files{}
+               : history::Files{.own = options.history_folder / name, .shipped = options.shipped_history_folder / name};
   };
   process_ =
       std::make_unique<kernel::Process>(kernel::ProcessOptions{.program_id = packages_.program_id(),
@@ -57,11 +59,11 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
                                                                .main_priority = metadata.main_priority,
                                                                .main_core = metadata.main_core,
                                                                .main_stack_size = metadata.main_stack_size,
-                                                               .core_mask = (std::uint64_t{1} << options.cores) - 1,
-                                                               .code_history = history("code")},
+                                                               .core_mask = (std::uint64_t{1} << options.cores) - 1},
                                         [this](std::string_view port) {
                                           return system_->connect(port);
                                         });
+  code_files_ = history("code");
   load_modules();
   graphics_ = std::make_unique<nvn::Driver>(
       *process_,
@@ -84,7 +86,9 @@ Game::~Game() {
 }
 
 void Game::load_modules() {
-  for (loader::PlacedModule &placed : loader::place_modules(packages_, process_->memory())) {
+  std::vector<loader::PlacedModule> modules = loader::place_modules(packages_, process_->memory());
+  code_identity_ = loader::code_identity(modules);
+  for (loader::PlacedModule &placed : modules) {
     if (entry_ == 0) {
       entry_ = placed.base;
     }
@@ -124,6 +128,9 @@ void Game::watch(std::string_view place) {
 }
 
 void Game::start() {
+  if (!code_files_.own.empty()) {
+    process_->remember_code(code_files_, code_identity_);
+  }
   process_->start(entry_);
 }
 

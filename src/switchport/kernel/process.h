@@ -8,7 +8,6 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -37,8 +36,6 @@ struct ProcessOptions {
   int main_core = 0;
   std::uint64_t main_stack_size = 0x100000;
   std::uint64_t core_mask = 7;
-  /// Where the code this run reaches is written down for the next one; empty for nowhere.
-  std::filesystem::path code_history = {};
 };
 
 /// A host function reached from guest code. Arguments are in the core's registers.
@@ -95,6 +92,10 @@ public:
   /// "main+0x1234" for an address inside a module.
   [[nodiscard]] std::string locate(std::uint64_t address) const;
 
+  /// See `cpu::TranslatedCode::remember`.
+  void remember_code(const history::Files &files, std::string_view key) {
+    code_.remember(files, key);
+  }
   void start(std::uint64_t entry);
   /// Waits until the program ends or `stop` is called.
   /// True once the program ended; false when the time ran out first.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "switchport/history/files.h"
 #include "switchport/kernel/process.h"
 #include "switchport/nvn/frame.h"
 #include "switchport/nvn/redrawn_pictures.h"
@@ -25,7 +26,7 @@ struct ShaderFiles {
   /// For maintainers: every translation as SPIR-V.
   std::filesystem::path dump_folder;
   /// What this run translates, to prepare the next one.
-  std::filesystem::path history;
+  history::Files history;
 };
 
 /// NVN for one process: takes the place of the graphics driver inside the guest's SDK.

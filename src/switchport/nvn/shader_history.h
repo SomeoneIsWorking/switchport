@@ -1,14 +1,16 @@
 #pragma once
 
+#include "switchport/history/files.h"
 #include "switchport/history/record_file.h"
 #include "switchport/nvn/shaders.h"
 
-#include <atomic>
+#include <condition_variable>
 #include <cstdint>
-#include <filesystem>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <thread>
 #include <unordered_map>
@@ -18,7 +20,8 @@
 namespace switchport::nvn {
 
 /// Translates the shaders that earlier runs drew with, in the background, and writes down those this run adds.
-/// What is kept is what went into a translation, so that a newer translator starts from the same.
+/// What is kept is what went into a translation, so that a newer translator starts from the same. The records that come
+/// with the port have no code: they wait until the program loads theirs.
 class ShaderHistory {
 public:
   using Variants = std::vector<std::unique_ptr<ShaderVariant>>;
@@ -26,8 +29,10 @@ public:
   using Translate =
       std::function<std::unique_ptr<ShaderVariant>(const ShaderCode &, const ShaderState &, const BoundSlots &)>;
 
-  ShaderHistory(const std::filesystem::path &file, Translate translate);
+  ShaderHistory(const history::Files &files, Translate translate);
 
+  /// The program loaded a shader, which stays where it is: prepares it as other players' runs needed it.
+  void loaded(const ShaderCode &code);
   /// What is ready by now for the shader with this hash, each once.
   [[nodiscard]] Variants take(std::uint64_t hash);
   void add(const ShaderCode &code, const ShaderVariant &variant, const SlotKinds &slots);
@@ -35,14 +40,23 @@ public:
   [[nodiscard]] Variants end();
 
 private:
-  void prepare(const std::stop_token &stop);
+  struct Job {
+    history::Record record;
+    /// Null when the record has the code itself.
+    const ShaderCode *code = nullptr;
+  };
+  void work(const std::stop_token &stop);
+  void prepare(const Job &job);
 
   history::RecordFile file_;
   Translate translate_;
-  std::vector<history::Record> records_;
-  std::unordered_set<std::uint64_t> written_;
-  std::atomic<std::size_t> next_ = 0;
   std::mutex mutex_;
+  std::condition_variable_any more_;
+  std::deque<Job> jobs_;
+  /// Records that came with the port, by the hash of the shader they wait for.
+  std::unordered_map<std::uint64_t, std::vector<history::Record>> shipped_;
+  /// Identities in this player's file.
+  std::unordered_set<std::uint64_t> written_;
   std::unordered_map<std::uint64_t, Variants> prepared_;
   /// The last member: the threads use the others.
   std::vector<std::jthread> threads_;

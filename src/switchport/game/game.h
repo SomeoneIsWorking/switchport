@@ -29,6 +29,8 @@ struct GameOptions {
   std::filesystem::path shader_folder;
   /// Where what this run needed is written down to prepare the next one; empty for nowhere.
   std::filesystem::path history_folder;
+  /// The same from other players' runs, as it comes with the port; empty for none.
+  std::filesystem::path shipped_history_folder;
   /// The emulated cores the program may use: the console's 3, or 4.
   std::uint32_t cores = 3;
   std::uint32_t display_width = 1920;
@@ -74,6 +76,8 @@ private:
   std::unordered_map<std::string, std::uint64_t> exports_;
   std::unique_ptr<nvn::Driver> graphics_;
   std::uint64_t entry_ = 0;
+  history::Files code_files_;
+  std::string code_identity_;
 };
 
 } // namespace switchport

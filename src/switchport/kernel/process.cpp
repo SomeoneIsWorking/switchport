@@ -190,13 +190,6 @@ void Process::start(std::uint64_t entry) {
       create_thread(entry, 0, stack_base + options_.main_stack_size, options_.main_priority, options_.main_core);
   thread->context.x[1] = add_handle(thread);
   thread->handle = static_cast<Handle>(thread->context.x[1]);
-  if (!options_.code_history.empty()) {
-    std::string key;
-    for (const Module &module : modules_) {
-      key += std::format("{} {} {:x}\n", module.name, module.build_id, module.base);
-    }
-    code_.remember(options_.code_history, key);
-  }
   scheduler_.start_cores();
   scheduler_.start(*thread);
 }

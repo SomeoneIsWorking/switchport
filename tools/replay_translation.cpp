@@ -38,13 +38,14 @@ inline constexpr std::chrono::milliseconds kWindow{50};
 inline constexpr std::uint64_t kRuntimeCodeBytes = 0x100000;
 
 inline constexpr std::string_view kHelp =
-    R"(usage: switchport_replay_translation KEYS BLOCKS HISTORY PACKAGE...
+    R"(usage: switchport_replay_translation KEYS BLOCKS HISTORY SHIPPED PACKAGE...
 
 Translates the blocks a recorded run translated and prints what it cost.
 
 KEYS      the console's prod.keys
 BLOCKS    text, one block a line: system tick, core, location in hexadecimal
 HISTORY   a file for the blocks reached, translated in the background when it is there from an earlier call; - for none
+SHIPPED   a list of blocks as the port brings one, from switchport_merge_history; - for none
 PACKAGE   the game's XCI and NSP files
 
 Prints the time each core's thread spent translating, and the windows of 50 ms in which a core lost the most. Each window takes its
@@ -84,10 +85,10 @@ double milliseconds(Clock::duration time) {
 }
 
 void replay(std::span<char *> arguments) {
-  const std::vector<std::filesystem::path> files(arguments.begin() + 3, arguments.end());
+  const std::vector<std::filesystem::path> files(arguments.begin() + 4, arguments.end());
   const loader::GamePackages packages(arguments[0], files);
   memory::AddressSpace memory;
-  static_cast<void>(loader::place_modules(packages, memory));
+  const std::string key = loader::code_identity(loader::place_modules(packages, memory));
   // The runtime puts its own small pieces of guest code at the end; here they are empty.
   memory.commit(memory.code().end() - kRuntimeCodeBytes, kRuntimeCodeBytes, memory::Kind::Shared, memory::kRead);
   const Recording recording = read_recording(arguments[1]);
@@ -95,7 +96,7 @@ void replay(std::span<char *> arguments) {
   cpu::Exclusives exclusives(kCores);
   cpu::TranslatedCode code(exclusives, memory.code());
   if (std::string_view(arguments[2]) != "-") {
-    code.remember(arguments[2], "replay");
+    code.remember({.own = arguments[2], .shipped = arguments[3]}, key);
   }
 
   std::vector<std::array<Clock::duration, kCores>> spent(recording.windows.size());
@@ -164,7 +165,7 @@ void replay(std::span<char *> arguments) {
 
 int main(int count, char **arguments) {
   const std::span<char *> given(arguments + 1, static_cast<std::size_t>(count - 1));
-  if (given.size() < 4 || std::string_view(given[0]) == "--help") {
+  if (given.size() < 5 || std::string_view(given[0]) == "--help") {
     std::cout << switchport::tools::kHelp;
     return given.empty() || std::string_view(given[0]) == "--help" ? 0 : 2;
   }

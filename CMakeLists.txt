@@ -97,6 +97,8 @@ if(WIN32)
 endif()
 
 # Maintainer tools, built only when named.
-add_executable(switchport_replay_translation EXCLUDE_FROM_ALL tools/replay_translation.cpp)
-target_compile_options(switchport_replay_translation PRIVATE -Wall -Wextra -Wpedantic -Werror)
-target_link_libraries(switchport_replay_translation PRIVATE switchport)
+foreach(tool replay_translation merge_history)
+  add_executable(switchport_${tool} EXCLUDE_FROM_ALL tools/${tool}.cpp)
+  target_compile_options(switchport_${tool} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  target_link_libraries(switchport_${tool} PRIVATE switchport)
+endforeach()

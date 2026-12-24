@@ -1,12 +1,14 @@
 #include "switchport/cpu/code_history.h"
 
+#include "switchport/cpu/block_list.h"
+
 #include <lucent/log.h>
 
 #include <SDL3/SDL_thread.h>
 
 #include <algorithm>
 #include <chrono>
-#include <cstring>
+#include <string>
 #include <utility>
 
 namespace switchport::cpu {
@@ -23,15 +25,22 @@ std::size_t preparing_threads() {
 
 } // namespace
 
-CodeHistory::CodeHistory(const std::filesystem::path &file, std::string_view key, Translate translate)
-    : file_(file, key), translate_(std::move(translate)) {
-  for (const history::Record &record : file_.take_records()) {
-    const std::size_t count = record.size() / sizeof(std::uint64_t);
-    const std::size_t before = known_.size();
-    known_.resize(before + count);
-    std::memcpy(known_.data() + before, record.data(), count * sizeof(std::uint64_t));
+CodeHistory::CodeHistory(const history::Files &files, std::string_view key, Translate translate)
+    : file_(files.own, std::string(kBlockFormat).append(key)), translate_(std::move(translate)) {
+  if (const auto shipped = history::read_records(files.shipped);
+      shipped && shipped->key == history::hash_key(std::string(kBlockFormat).append(key))) {
+    for (const history::Record &record : shipped->records) {
+      unpack_blocks(record, known_);
+    }
   }
-  lucent::info("cpu", "{} blocks of code from earlier runs to translate", known_.size());
+  const std::size_t shipped_blocks = known_.size();
+  for (const history::Record &record : file_.take_records()) {
+    unpack_blocks(record, known_);
+  }
+  lucent::info("cpu",
+               "to translate in advance: {} blocks of code the port knows and {} of earlier runs",
+               shipped_blocks,
+               known_.size() - shipped_blocks);
   if (!known_.empty()) {
     preparing_ = preparing_threads();
     for (std::size_t i = 0; i < preparing_threads(); ++i) {
@@ -92,7 +101,7 @@ void CodeHistory::write_down(const std::stop_token &stop) {
       return std::ranges::binary_search(sorted, location);
     });
     if (!batch.empty()) {
-      file_.append({reinterpret_cast<const std::uint8_t *>(batch.data()), batch.size() * sizeof(std::uint64_t)});
+      file_.append(pack_blocks(std::move(batch)));
     }
   }
 }

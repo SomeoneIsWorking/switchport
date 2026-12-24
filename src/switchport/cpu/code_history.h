@@ -1,12 +1,12 @@
 #pragma once
 
+#include "switchport/history/files.h"
 #include "switchport/history/record_file.h"
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <stop_token>
@@ -22,7 +22,7 @@ public:
   /// Called on threads of low priority.
   using Translate = std::function<void(std::uint64_t location)>;
 
-  CodeHistory(const std::filesystem::path &file, std::string_view key, Translate translate);
+  CodeHistory(const history::Files &files, std::string_view key, Translate translate);
   ~CodeHistory() = default;
   CodeHistory(const CodeHistory &) = delete;
   CodeHistory &operator=(const CodeHistory &) = delete;
