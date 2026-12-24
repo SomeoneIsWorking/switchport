@@ -31,10 +31,11 @@ public:
   Parts(kernel::Process &process,
         const FindExport &find_export,
         const host::PictureSurface *surface,
-        const std::filesystem::path &shader_folder)
+        const ShaderFiles &shader_files)
       : device(surface == nullptr ? std::span<const char *const>(kNoWindowExtensions) : surface->instance_extensions()),
         renderer(device, process.timeline()), presenter(device, renderer, surface), thread(process.timeline()) {
-    renderer.shaders().write_to(shader_folder);
+    renderer.shaders().write_to(shader_files.dump_folder);
+    renderer.shaders().remember(shader_files.history);
     Functions functions;
     const DriverContext context{.process = process,
                                 .renderer = renderer,
@@ -99,8 +100,8 @@ private:
 Driver::Driver(kernel::Process &process,
                const FindExport &find_export,
                const host::PictureSurface *surface,
-               const std::filesystem::path &shader_folder)
-    : parts_(std::make_unique<Parts>(process, find_export, surface, shader_folder)) {}
+               const ShaderFiles &shader_files)
+    : parts_(std::make_unique<Parts>(process, find_export, surface, shader_files)) {}
 Driver::~Driver() = default;
 
 RedrawnPictures &Driver::redrawn() {

@@ -8,6 +8,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <initializer_list>
 #include <memory>
@@ -36,6 +37,8 @@ struct ProcessOptions {
   int main_core = 0;
   std::uint64_t main_stack_size = 0x100000;
   std::uint64_t core_mask = 7;
+  /// Where the code this run reaches is written down for the next one; empty for nowhere.
+  std::filesystem::path code_history = {};
 };
 
 /// A host function reached from guest code. Arguments are in the core's registers.
@@ -148,6 +151,7 @@ private:
   ConnectPort connect_port_;
   memory::AddressSpace memory_;
   cpu::Exclusives exclusives_{kCoreCount};
+  cpu::TranslatedCode code_{exclusives_, memory_.code()};
   std::array<std::unique_ptr<cpu::Core>, kCoreCount> cores_;
   std::array<Thread *, kCoreCount> current_{};
   Timeline timeline_;

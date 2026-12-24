@@ -1,9 +1,13 @@
 #pragma once
 
+#include "switchport/memory/address_space.h"
+
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <string_view>
 
 namespace switchport::cpu {
 
@@ -44,15 +48,39 @@ public:
   ~Exclusives();
 
 private:
-  friend class Core;
+  friend class TranslatedCode;
   struct Monitor;
   std::unique_ptr<Monitor> monitor_;
 };
 
-/// One emulated processor core: translates and runs ARM64 code at its own addresses.
+/// The program's ARM64 code as code of this machine, shared by all cores: what one core translated, the others run.
+class TranslatedCode {
+public:
+  TranslatedCode(Exclusives &exclusives, const memory::Range &code);
+  ~TranslatedCode();
+
+  /// Translates the block at a location, as the channel `first` logs it, without running it. False when it was there
+  /// already. Callable from any thread.
+  bool translate(std::uint64_t location);
+  /// Translates in the background what earlier runs with this `file` reached, and adds what this one does. `key` names
+  /// the code. Call when the code is in place and before the cores run.
+  void remember(const std::filesystem::path &file, std::string_view key);
+  /// Callable from any thread.
+  void invalidate(std::uint64_t base, std::uint64_t size);
+  /// Bytes of this machine's code so far.
+  [[nodiscard]] std::size_t size() const;
+
+private:
+  friend class Core;
+  struct Translations;
+  std::unique_ptr<Translations> translations_;
+};
+
+/// One emulated processor core: runs ARM64 code at its own addresses.
 class Core {
 public:
-  Core(std::size_t index, Exclusives &exclusives, CoreEvents &events, std::uint64_t code_begin, std::uint64_t code_end);
+  /// `code` outlives the core.
+  Core(std::size_t index, TranslatedCode &code, CoreEvents &events);
   ~Core();
   Core(const Core &) = delete;
   Core &operator=(const Core &) = delete;
@@ -67,7 +95,6 @@ public:
   void run();
   /// Makes `run` return soon. Callable from any thread.
   void stop();
-  void invalidate_code(std::uint64_t base, std::uint64_t size);
 
   [[nodiscard]] std::uint64_t x(std::size_t index) const;
   void set_x(std::size_t index, std::uint64_t value);
@@ -80,6 +107,7 @@ public:
   [[nodiscard]] std::uint64_t thread_pointer() const;
 
 private:
+  friend class TranslatedCode;
   class Callbacks;
   struct Translator;
 

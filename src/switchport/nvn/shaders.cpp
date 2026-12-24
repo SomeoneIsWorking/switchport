@@ -1,6 +1,8 @@
 #include "switchport/nvn/shaders.h"
+#include "switchport/nvn/shader_history.h"
 
-#include "switchport/nvn/content_hash.h"
+#include "switchport/cpu/core.h"
+#include "switchport/memory/content_hash.h"
 
 #include <lucent/log.h>
 
@@ -9,6 +11,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <string>
 
 namespace switchport::nvn {
@@ -274,11 +277,37 @@ VaryingMask unwritten_outputs(const ShaderCode &code, const ShaderCode *next) {
   return result;
 }
 
+SlotKinds::SlotKinds(const BoundSlots &slots) {
+  for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
+    textures.at(slot) = slots.texture_kind(slot);
+  }
+  for (std::uint32_t slot = 0; slot < kImageSlots; ++slot) {
+    images.at(slot) = slots.image_kind(slot);
+    image_formats.at(slot) = slots.image_format(slot);
+  }
+}
+
+ShaderStore::ShaderStore(const GpuDevice &device, const DescriptorLayout &layout) : device_(device), layout_(layout) {}
+
 ShaderStore::~ShaderStore() {
+  if (history_ != nullptr) {
+    for (const auto &variant : history_->end()) {
+      vkDestroyShaderEXT(device_.handle(), variant->handle, nullptr);
+    }
+  }
   for (const auto &[hash, code] : codes_) {
     for (const auto &variant : code->variants) {
       vkDestroyShaderEXT(device_.handle(), variant->handle, nullptr);
     }
+  }
+}
+
+void ShaderStore::remember(const std::filesystem::path &file) {
+  if (!file.empty()) {
+    history_ = std::make_unique<ShaderHistory>(
+        file, [this](const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) {
+          return translate(code, state, slots);
+        });
   }
 }
 
@@ -305,8 +334,8 @@ ShaderCode *ShaderStore::intern(const std::uint8_t *control, const std::uint8_t 
     return nullptr;
   }
   const bool compute = magic == kComputeMagic;
-  std::uint64_t hash = content_hash(code, bytes);
-  hash = content_hash(control + kControlConstants, kControlSharedMemory + 4 - kControlConstants, hash);
+  std::uint64_t hash = memory::content_hash(code, bytes);
+  hash = memory::content_hash(control + kControlConstants, kControlSharedMemory + 4 - kControlConstants, hash);
 
   const std::lock_guard lock(mutex_);
   auto &known = codes_[hash];
@@ -369,18 +398,29 @@ const ShaderVariant *ShaderStore::find(ShaderCode &code, const ShaderState &stat
     return kind == kSamplerNone ||
            (kind == resource.bound_kind && (!image || resource.bound_format == slots.image_format(slot)));
   };
-  for (const auto &variant : code.variants) {
-    if (variant->state == wanted && std::ranges::all_of(variant->resources, fits)) {
-      return variant->handle == VK_NULL_HANDLE ? nullptr : variant.get();
+  const auto known = [&]() -> const ShaderVariant * {
+    const auto found = std::ranges::find_if(code.variants, [&](const auto &variant) {
+      return variant->state == wanted && std::ranges::all_of(variant->resources, fits);
+    });
+    return found == code.variants.end() ? nullptr : found->get();
+  };
+  const ShaderVariant *variant = known();
+  if (variant == nullptr && history_ != nullptr) {
+    std::ranges::move(history_->take(code.hash), std::back_inserter(code.variants));
+    variant = known();
+  }
+  if (variant == nullptr) {
+    ++translations_;
+    variant = code.variants.emplace_back(translate(code, wanted, slots)).get();
+    if (history_ != nullptr) {
+      history_->add(code, *variant, SlotKinds(slots));
     }
   }
-  ++translations_;
-  const auto &made = code.variants.emplace_back(translate(code, wanted, slots));
-  return made->handle == VK_NULL_HANDLE ? nullptr : made.get();
+  return variant->handle == VK_NULL_HANDLE ? nullptr : variant;
 }
 
 std::unique_ptr<ShaderVariant>
-ShaderStore::translate(ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const {
+ShaderStore::translate(const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const {
   auto variant = std::make_unique<ShaderVariant>();
   variant->state = state;
   TranslationRequest request{};
@@ -411,7 +451,9 @@ ShaderStore::translate(ShaderCode &code, const ShaderState &state, const BoundSl
     request.images.at(slot) = slots.image_kind(slot);
     request.image_formats.at(slot) = slots.image_format(slot);
   }
+  const std::uint64_t begin = cpu::system_tick();
   TranslationResult *result = sps_translate(&request);
+  const std::uint64_t translated = cpu::system_tick();
   if (result == nullptr) {
     std::array<char, 4096> text{};
     const int length =
@@ -458,6 +500,13 @@ ShaderStore::translate(ShaderCode &code, const ShaderState &state, const BoundSl
   variant->output_map = static_cast<std::uint32_t>(result->fragment_output_map);
   write(code, {result->code, static_cast<std::size_t>(result->code_words)});
   variant->handle = create(code, {result->code, static_cast<std::size_t>(result->code_words)});
+  lucent::debug("first",
+                "{} shader {} {:016x} {} {}",
+                cpu::system_tick(),
+                static_cast<int>(code.stage),
+                code.hash,
+                translated - begin,
+                cpu::system_tick() - translated);
   sps_free(result);
   return variant;
 }

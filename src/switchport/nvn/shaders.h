@@ -43,6 +43,25 @@ public:
   [[nodiscard]] virtual std::uint8_t image_format(std::uint32_t slot) const = 0;
 };
 
+/// What a stage's slots held when it was translated.
+struct SlotKinds final : BoundSlots {
+  SlotKinds() = default;
+  explicit SlotKinds(const BoundSlots &slots);
+  [[nodiscard]] std::uint16_t texture_kind(std::uint32_t slot) const override {
+    return textures.at(slot);
+  }
+  [[nodiscard]] std::uint16_t image_kind(std::uint32_t slot) const override {
+    return images.at(slot);
+  }
+  [[nodiscard]] std::uint8_t image_format(std::uint32_t slot) const override {
+    return image_formats.at(slot);
+  }
+
+  std::array<std::uint16_t, kTextureSlots> textures{};
+  std::array<std::uint16_t, kImageSlots> images{};
+  std::array<std::uint8_t, kImageSlots> image_formats{};
+};
+
 /// Components of the 32 vectors one stage hands to the next: a bit each, four per vector.
 using VaryingMask = std::array<std::uint32_t, 4>;
 
@@ -123,15 +142,19 @@ struct ProgramInfo {
   std::array<ShaderCode *, kStages> stages{};
 };
 
+class ShaderHistory;
+
 /// Every shader once, with its translations.
 class ShaderStore {
 public:
-  ShaderStore(const GpuDevice &device, const DescriptorLayout &layout) : device_(device), layout_(layout) {}
+  ShaderStore(const GpuDevice &device, const DescriptorLayout &layout);
   ~ShaderStore();
   /// For maintainers: keeps every translation as a file. Call before the first shader.
   void write_to(std::filesystem::path folder) {
     folder_ = std::move(folder);
   }
+  /// Prepares in the background what earlier runs with this file translated, and adds what this one does.
+  void remember(const std::filesystem::path &file);
   ShaderStore(const ShaderStore &) = delete;
   ShaderStore &operator=(const ShaderStore &) = delete;
 
@@ -149,7 +172,7 @@ public:
 
 private:
   [[nodiscard]] std::unique_ptr<ShaderVariant>
-  translate(ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const;
+  translate(const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const;
   void write(const ShaderCode &code, std::span<const std::uint32_t> words) const;
   [[nodiscard]] VkShaderEXT create(const ShaderCode &code, std::span<const std::uint32_t> words) const;
 
@@ -160,6 +183,8 @@ private:
   std::mutex mutex_;
   std::unordered_map<std::uint64_t, std::unique_ptr<ShaderCode>> codes_;
   std::vector<std::unique_ptr<ProgramInfo>> programs_;
+  /// The last member: its threads use the others.
+  std::unique_ptr<ShaderHistory> history_;
 };
 
 } // namespace switchport::nvn

@@ -20,6 +20,14 @@ class PictureSurface;
 
 namespace switchport::nvn {
 
+/// Where shaders are kept; empty paths for nowhere.
+struct ShaderFiles {
+  /// For maintainers: every translation as SPIR-V.
+  std::filesystem::path dump_folder;
+  /// What this run translates, to prepare the next one.
+  std::filesystem::path history;
+};
+
 /// NVN for one process: takes the place of the graphics driver inside the guest's SDK.
 class Driver {
 public:
@@ -27,11 +35,11 @@ public:
   using FindExport = std::function<std::optional<std::uint64_t>(std::string_view name)>;
 
   /// Throws `std::runtime_error` when the graphics card cannot be used. Call before the process starts.
-  /// Pictures go to `surface` when there is one. Shaders are written to `shader_folder` when it is not empty.
+  /// Pictures go to `surface` when there is one.
   Driver(kernel::Process &process,
          const FindExport &find_export,
          const host::PictureSurface *surface,
-         const std::filesystem::path &shader_folder);
+         const ShaderFiles &shader_files);
   ~Driver();
   Driver(const Driver &) = delete;
   Driver &operator=(const Driver &) = delete;

@@ -95,3 +95,8 @@ if(WIN32)
   add_subdirectory(external/mimalloc EXCLUDE_FROM_ALL)
   target_link_libraries(switchport PRIVATE mimalloc-static)
 endif()
+
+# Maintainer tools, built only when named.
+add_executable(switchport_replay_translation EXCLUDE_FROM_ALL tools/replay_translation.cpp)
+target_compile_options(switchport_replay_translation PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(switchport_replay_translation PRIVATE switchport)

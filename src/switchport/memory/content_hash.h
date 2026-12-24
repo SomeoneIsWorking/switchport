@@ -4,15 +4,16 @@
 #include <cstdint>
 #include <cstring>
 
-namespace switchport::nvn {
+namespace switchport::memory {
 
 /// A fast hash to notice that memory changed. Not for untrusted data.
 inline std::uint64_t content_hash(const void *data, std::size_t size, std::uint64_t seed = 0) {
   constexpr std::uint64_t kA = 0x9E3779B97F4A7C15;
   constexpr std::uint64_t kB = 0xC2B2AE3D27D4EB4F;
   const auto fold = [](std::uint64_t a, std::uint64_t b) {
-    const auto product = static_cast<unsigned __int128>(a) * b;
-    return static_cast<std::uint64_t>(product) ^ static_cast<std::uint64_t>(product >> 64);
+    // Zero would swallow the other factor.
+    const auto product = static_cast<unsigned __int128>(a == 0 ? kA : a) * (b == 0 ? kB : b);
+    return static_cast<std::uint64_t>(product) ^ static_cast<std::uint64_t>(product >> 64U);
   };
   const auto *bytes = static_cast<const std::uint8_t *>(data);
   std::uint64_t lanes[4] = {seed ^ kA, seed ^ kB, seed + kA, seed + kB};
@@ -34,4 +35,4 @@ inline std::uint64_t content_hash(const void *data, std::size_t size, std::uint6
   return fold(lanes[0] ^ lanes[1] ^ size, lanes[2] + kA) ^ fold(lanes[3], lanes[1] ^ kB);
 }
 
-} // namespace switchport::nvn
+} // namespace switchport::memory

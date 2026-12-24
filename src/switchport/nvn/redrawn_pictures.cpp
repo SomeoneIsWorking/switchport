@@ -1,7 +1,7 @@
 #include "switchport/nvn/redrawn_pictures.h"
 
+#include "switchport/memory/content_hash.h"
 #include "switchport/nvn/astc_decoder.h"
-#include "switchport/nvn/content_hash.h"
 
 #include <lucent/log.h>
 
@@ -32,7 +32,7 @@ const RedrawnPicture *RedrawnPictures::find(const FormatInfo &format,
     if (!is_of(picture, format) || picture.width != width || picture.height != height) {
       continue;
     }
-    const std::uint64_t content = content_hash(blocks.data(), blocks.size());
+    const std::uint64_t content = memory::content_hash(blocks.data(), blocks.size());
     lucent::debug("texture", "a picture of a redrawn one's size holds {:#x}", content);
     if (content == picture.content) {
       return &picture;

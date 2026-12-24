@@ -1,5 +1,9 @@
 #include "switchport/nvn/presenter.h"
 
+#include "switchport/cpu/core.h"
+
+#include <lucent/log.h>
+
 #include <algorithm>
 #include <cstring>
 
@@ -70,6 +74,7 @@ void Presenter::record_capture(TextureInfo &texture, bool upper_left) {
 
 void Presenter::show(TextureInfo &texture, bool upper_left) {
   ++presented_;
+  lucent::debug("first", "{} picture {}", cpu::system_tick(), presented_.load());
   const bool wanted = [this] {
     const std::lock_guard lock(capture_mutex_);
     return std::exchange(capture_wanted_, false);

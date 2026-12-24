@@ -1,6 +1,7 @@
 #include "switchport/nvn/images.h"
 
-#include "switchport/nvn/content_hash.h"
+#include "switchport/cpu/core.h"
+#include "switchport/memory/content_hash.h"
 
 #include <lucent/log.h>
 
@@ -113,7 +114,7 @@ std::size_t ImageStore::TextureKeyHash::operator()(const TextureKey &key) const 
   for (const std::uint8_t each : key.swizzle) {
     swizzle = swizzle << 8 | each;
   }
-  return content_hash(&key.shape, sizeof(key.shape), key.storage ^ swizzle * 0x9E3779B97F4A7C15);
+  return memory::content_hash(&key.shape, sizeof(key.shape), key.storage ^ swizzle * 0x9E3779B97F4A7C15);
 }
 
 ImageStore::ImageStore(const GpuDevice &device,
@@ -526,8 +527,9 @@ void ImageStore::refresh(TextureInfo &texture, Image &image) {
     }
     return;
   }
+  const std::uint64_t begin = cpu::system_tick();
   const std::uint8_t *texels = pools_.gather(*pool, offset, size, scratch_);
-  const std::uint64_t content = content_hash(texels, size) | 1;
+  const std::uint64_t content = memory::content_hash(texels, size) | 1U;
   if (content == image.content && !outdated) {
     return;
   }
@@ -542,6 +544,12 @@ void ImageStore::refresh(TextureInfo &texture, Image &image) {
   }
   image.content = content;
   upload(texture, image, texels);
+  lucent::debug("first",
+                "{} texture {:#x} {} {}",
+                cpu::system_tick(),
+                static_cast<std::uint32_t>(texture.shape.format),
+                size,
+                cpu::system_tick() - begin);
 }
 
 void ImageStore::take_newer(const TextureInfo &texture, Image &image) {
@@ -747,7 +755,7 @@ void ImageStore::write_back(TextureInfo &texture, Image &image) {
           memory, 0, layer, {.width = extent.width, .height = extent.height, .depth = extent.depth}, rows);
       rows.data += slice * extent.depth;
     }
-    image.content = content_hash(memory, texture.layout.size()) | 1;
+    image.content = memory::content_hash(memory, texture.layout.size()) | 1U;
     if (texture.pool.load() != nullptr && texture.pool.load()->flushes) {
       texture.pool.load()->flushes->note(texture.offset, texture.layout.size());
     }

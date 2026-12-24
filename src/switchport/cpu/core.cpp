@@ -1,19 +1,25 @@
 #include "switchport/cpu/core.h"
+#include "switchport/cpu/code_history.h"
 
 #include <bit>
 #include <chrono>
 #include <cstring>
 #include <optional>
+#include <utility>
 
 #include <dynarmic/interface/A64/a64.h>
 #include <dynarmic/interface/A64/config.h>
 #include <dynarmic/interface/exclusive_monitor.h>
 
+#include <lucent/log.h>
+
 namespace switchport::cpu {
 
 namespace {
 
-inline constexpr std::size_t kCodeCacheBytes = std::size_t{256} << 20;
+inline constexpr std::size_t kCodeCacheBytes = std::size_t{1} << 30U;
+/// Code of earlier runs is translated up to here; the rest of the cache is for this run.
+inline constexpr std::size_t kMostRememberedBytes = std::size_t{384} << 20U;
 inline constexpr auto kStop = Dynarmic::HaltReason::UserDefined1;
 
 template <typename Value> Value load_guest(std::uint64_t address) {
@@ -43,11 +49,12 @@ Exclusives::~Exclusives() = default;
 /// Loads and stores run directly on memory; these are reached only for unmapped addresses.
 class Core::Callbacks final : public Dynarmic::A64::UserCallbacks {
 public:
-  Callbacks(Core &core, CoreEvents &events, std::uint64_t code_begin, std::uint64_t code_end)
-      : core_(core), events_(events), code_begin_(code_begin), code_end_(code_end) {}
+  /// Without a core, events and `history` they only read code.
+  Callbacks(Core *core, CoreEvents *events, const std::unique_ptr<CodeHistory> *history, const memory::Range &code)
+      : core_(core), events_(events), history_(history), code_(code) {}
 
   std::optional<std::uint32_t> MemoryReadCode(std::uint64_t address) override {
-    if (address < code_begin_ || address >= code_end_) {
+    if (!code_.contains(address, sizeof(std::uint32_t))) {
       return std::nullopt;
     }
     return load_guest<std::uint32_t>(address);
@@ -85,10 +92,16 @@ public:
   }
 
   void InterpreterFallback(std::uint64_t pc, std::size_t) override {
-    events_.fault(core_, pc, pc, "instruction the translator does not know");
+    events_->fault(*core_, pc, pc, "instruction the translator does not know");
+  }
+  void BlockTranslated(std::uint64_t location, std::chrono::nanoseconds spent) override {
+    if (*history_ != nullptr) {
+      (*history_)->reached(location);
+    }
+    lucent::debug("first", "{} code {} {:x} {}", system_tick(), core_->index(), location, spent.count());
   }
   void CallSVC(std::uint32_t number) override {
-    events_.supervisor_call(core_, number);
+    events_->supervisor_call(*core_, number);
   }
   void ExceptionRaised(std::uint64_t pc, Dynarmic::A64::Exception exception) override {
     using Dynarmic::A64::Exception;
@@ -100,13 +113,13 @@ public:
     case Exception::Yield:
       return;
     case Exception::Breakpoint:
-      events_.fault(core_, pc, pc, "breakpoint");
+      events_->fault(*core_, pc, pc, "breakpoint");
       return;
     case Exception::NoExecuteFault:
-      events_.fault(core_, pc, pc, "jump outside code");
+      events_->fault(*core_, pc, pc, "jump outside code");
       return;
     default:
-      events_.fault(core_, pc, pc, "undefined instruction");
+      events_->fault(*core_, pc, pc, "undefined instruction");
     }
   }
   void AddTicks(std::uint64_t) override {}
@@ -122,34 +135,43 @@ public:
 
 private:
   template <typename Value> Value bad_read(std::uint64_t address) {
-    events_.fault(core_, core_.pc(), address, "read of unmapped memory");
+    events_->fault(*core_, core_->pc(), address, "read of unmapped memory");
     return Value{};
   }
   void bad_write(std::uint64_t address) {
-    events_.fault(core_, core_.pc(), address, "write to unmapped memory");
+    events_->fault(*core_, core_->pc(), address, "write to unmapped memory");
   }
 
-  Core &core_;
-  CoreEvents &events_;
-  std::uint64_t code_begin_;
-  std::uint64_t code_end_;
+  Core *core_;
+  CoreEvents *events_;
+  const std::unique_ptr<CodeHistory> *history_;
+  memory::Range code_;
 };
 
-struct Core::Translator {
-  explicit Translator(const Dynarmic::A64::UserConfig &config) : jit(config) {}
-  Dynarmic::A64::Jit jit;
+struct TranslatedCode::Translations {
+  Translations(Exclusives &monitor, const memory::Range &code_range)
+      : exclusives(monitor), code(code_range), callbacks(nullptr, nullptr, nullptr, code),
+        shared(std::make_shared<Dynarmic::A64::Translations>(configure(0, callbacks))) {}
+
+  Dynarmic::A64::UserConfig configure(std::size_t core, Core::Callbacks &core_callbacks) const;
+
+  Exclusives &exclusives;
+  memory::Range code;
+  Core::Callbacks callbacks;
+  std::shared_ptr<Dynarmic::A64::Translations> shared;
+  /// The last member: its threads use the others.
+  std::unique_ptr<CodeHistory> history;
 };
 
-Core::Core(
-    std::size_t index, Exclusives &exclusives, CoreEvents &events, std::uint64_t code_begin, std::uint64_t code_end)
-    : index_(index), callbacks_(std::make_unique<Callbacks>(*this, events, code_begin, code_end)) {
+Dynarmic::A64::UserConfig TranslatedCode::Translations::configure(std::size_t core,
+                                                                  Core::Callbacks &core_callbacks) const {
   Dynarmic::A64::UserConfig config{};
-  config.callbacks = callbacks_.get();
-  config.processor_id = index;
+  config.callbacks = &core_callbacks;
+  config.processor_id = core;
   config.global_monitor = &exclusives.monitor_->monitor;
   config.cntfrq_el0 = static_cast<std::uint32_t>(kTicksPerSecond);
-  config.tpidr_el0 = &callbacks_->tpidr;
-  config.tpidrro_el0 = &callbacks_->tpidrro;
+  config.tpidr_el0 = &core_callbacks.tpidr;
+  config.tpidrro_el0 = &core_callbacks.tpidrro;
   // Guest addresses are host addresses, so the "arena" starts at zero and needs no range check.
   config.fastmem_pointer = 0;
   config.fastmem_address_space_bits = 64;
@@ -160,8 +182,49 @@ Core::Core(
   config.wall_clock_cntpct = true;
   config.enable_cycle_counting = false;
   config.code_cache_size = kCodeCacheBytes;
-  translator_ = std::make_unique<Translator>(config);
+  return config;
 }
+
+TranslatedCode::TranslatedCode(Exclusives &exclusives, const memory::Range &code)
+    : translations_(std::make_unique<Translations>(exclusives, code)) {}
+
+TranslatedCode::~TranslatedCode() = default;
+
+bool TranslatedCode::translate(std::uint64_t location) {
+  const bool is_new = translations_->shared->Translate(location);
+  if (is_new && translations_->history != nullptr) {
+    translations_->history->reached(location);
+  }
+  return is_new;
+}
+
+void TranslatedCode::remember(const std::filesystem::path &file, std::string_view key) {
+  translations_->history = std::make_unique<CodeHistory>(file, key, [this](std::uint64_t location) {
+    if (size() < kMostRememberedBytes) {
+      translations_->shared->Translate(location);
+    }
+  });
+}
+
+void TranslatedCode::invalidate(std::uint64_t base, std::uint64_t size) {
+  translations_->shared->InvalidateCacheRange(base, size);
+}
+
+std::size_t TranslatedCode::size() const {
+  return translations_->shared->CodeSize();
+}
+
+struct Core::Translator {
+  Translator(const Dynarmic::A64::UserConfig &config, std::shared_ptr<Dynarmic::A64::Translations> shared)
+      : jit(config, std::move(shared)) {}
+  Dynarmic::A64::Jit jit;
+};
+
+Core::Core(std::size_t index, TranslatedCode &code, CoreEvents &events)
+    : index_(index),
+      callbacks_(std::make_unique<Callbacks>(this, &events, &code.translations_->history, code.translations_->code)),
+      translator_(std::make_unique<Translator>(code.translations_->configure(index, *callbacks_),
+                                               code.translations_->shared)) {}
 
 Core::~Core() = default;
 
@@ -200,10 +263,6 @@ void Core::run() {
 
 void Core::stop() {
   translator_->jit.HaltExecution(kStop);
-}
-
-void Core::invalidate_code(std::uint64_t base, std::uint64_t size) {
-  translator_->jit.InvalidateCacheRange(base, size);
 }
 
 std::uint64_t Core::x(std::size_t index) const {

@@ -12,10 +12,12 @@ Dependencies point down this list: a module uses only those below it.
 | `src/switchport/host` | The window, its events and the surface pictures appear on | `host/window.h` |
 | `src/switchport/ipc` | The message format between guest and services | `ipc/service.h` |
 | `src/switchport/kernel` | Threads, scheduling, handles, supervisor calls | `kernel/process.h` |
-| `src/switchport/loader` | Game packages, program modules and metadata | `loader/game_packages.h` |
-| `src/switchport/cpu` | Translated ARM64 execution (dynarmic) | `cpu/core.h` |
+| `src/switchport/loader` | Game packages, program modules and their place in memory, metadata | `loader/game_packages.h` |
+| `src/switchport/cpu` | Translated ARM64 execution (dynarmic) | `cpu/core.h`, [translation.md](translation.md) |
 | `src/switchport/timeline` | What the cores, the renderer and the graphics card did in the last seconds | `timeline/timeline.h` |
+| `src/switchport/history` | Files of what earlier runs needed | `history/record_file.h` |
 | `src/switchport/memory` | The guest address space, at the same addresses in the host | `memory/address_space.h` |
 | `managed/packages` | Native library over LibHac | `PackageExports.cs` |
 | `managed/shaders` | Native library over the shader translator | `ShaderExports.cs` |
 | `managed/packagetool` | Maintainer tool: look inside packages | `--help` |
+| `tools/replay_translation.cpp` | Maintainer tool: a recorded run's translation without the game | `--help` |

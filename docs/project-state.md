@@ -15,3 +15,4 @@ Comparison baseline: the console's own system software and graphics driver, as a
 | S009 | A window | verified | S004 | G001 | Sparks of Hope in a headless Gamescope: opens, F11 to full screen, closes, and says why it cannot start (`host/window.h`) |
 | S007 | Saves | partial | S003 | G001 | Sparks of Hope writes a save and lists it at the next start; loads it; an interrupted write is untried |
 | S008 | Windows | partial | S004 | G001 | Sparks of Hope under Wine 11: title, a world, a battle; not yet on a real Windows PC, nor with NVIDIA or Intel graphics |
+| S010 | Translations and shaders kept between runs | verified | S002, S004 | G001 | Two starts of Sparks of Hope on the ROG Ally: 8.6 s of translating, 485 shaders in the way and a worst pause of 1250 ms at the first; 0.05 s, 16 and 153 ms at the second (translation.md) |

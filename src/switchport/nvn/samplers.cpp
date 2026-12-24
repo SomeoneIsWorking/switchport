@@ -1,6 +1,6 @@
 #include "switchport/nvn/samplers.h"
 
-#include "switchport/nvn/content_hash.h"
+#include "switchport/memory/content_hash.h"
 
 #include <algorithm>
 
@@ -33,7 +33,7 @@ VkCompareOp compare_op(std::uint32_t function) {
 }
 
 std::size_t SamplerStore::Hash::operator()(const SamplerState &state) const {
-  return content_hash(&state, sizeof(state));
+  return memory::content_hash(&state, sizeof(state));
 }
 
 SamplerStore::~SamplerStore() {

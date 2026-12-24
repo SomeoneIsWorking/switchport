@@ -27,6 +27,8 @@ struct GameOptions {
   std::vector<std::string> watches;
   /// For maintainers: where every shader is written as SPIR-V; empty for nowhere.
   std::filesystem::path shader_folder;
+  /// Where what this run needed is written down to prepare the next one; empty for nowhere.
+  std::filesystem::path history_folder;
   /// The emulated cores the program may use: the console's 3, or 4.
   std::uint32_t cores = 3;
   std::uint32_t display_width = 1920;

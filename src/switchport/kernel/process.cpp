@@ -43,12 +43,11 @@ Process::Process(ProcessOptions options, ConnectPort connect_port)
                                                                        cores_[core]->stop();
                                                                      },
                                                                      timeline_) {
-  const memory::Range &code = memory_.code();
   cpu::CoreEvents &events = *this;
   for (std::size_t index = 0; index < kCoreCount; ++index) {
-    cores_[index] = std::make_unique<cpu::Core>(index, exclusives_, events, code.base, code.end());
+    cores_[index] = std::make_unique<cpu::Core>(index, code_, events);
   }
-  next_stub_ = code.end() - kStubBytes;
+  next_stub_ = memory_.code().end() - kStubBytes;
   memory_.commit(next_stub_, kStubBytes, memory::Kind::Shared, memory::kRead | memory::kWrite);
   last_page_ = next_stub_;
   exception_context_ = memory_.thread_local_storage().base;
@@ -191,6 +190,13 @@ void Process::start(std::uint64_t entry) {
       create_thread(entry, 0, stack_base + options_.main_stack_size, options_.main_priority, options_.main_core);
   thread->context.x[1] = add_handle(thread);
   thread->handle = static_cast<Handle>(thread->context.x[1]);
+  if (!options_.code_history.empty()) {
+    std::string key;
+    for (const Module &module : modules_) {
+      key += std::format("{} {} {:x}\n", module.name, module.build_id, module.base);
+    }
+    code_.remember(options_.code_history, key);
+  }
   scheduler_.start_cores();
   scheduler_.start(*thread);
 }
@@ -257,9 +263,7 @@ bool Process::close_handle(Handle handle) {
 }
 
 void Process::invalidate_code(std::uint64_t base, std::uint64_t size) {
-  for (const auto &core : cores_) {
-    core->invalidate_code(base, size);
-  }
+  code_.invalidate(base, size);
 }
 
 void Process::run_thread(std::size_t index, Thread &thread) {
