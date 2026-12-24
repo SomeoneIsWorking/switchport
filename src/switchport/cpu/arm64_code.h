@@ -5,9 +5,15 @@
 /// Instructions for changes to a program's code.
 namespace switchport::cpu::arm64 {
 
-/// adrp x<to>, <page of target>, for the instruction at `place`.
-constexpr std::uint32_t page_of(std::uint32_t to, std::uint64_t place, std::uint64_t target) {
-  const auto pages = static_cast<std::uint32_t>((target >> 12U) - (place >> 12U));
+/// From the instruction at `place` to `target`.
+struct Reach {
+  std::uint64_t place;
+  std::uint64_t target;
+};
+
+/// adrp x<to>, <page of the target>
+constexpr std::uint32_t page_of(std::uint32_t to, Reach reach) {
+  const auto pages = static_cast<std::uint32_t>((reach.target >> 12U) - (reach.place >> 12U));
   return 0x90000000U | (pages & 3U) << 29U | (pages >> 2U & 0x7FFFFU) << 5U | to;
 }
 

@@ -31,7 +31,7 @@ public:
   [[nodiscard]] std::string describe() const;
 
 private:
-  static constexpr std::size_t kSpans = std::size_t{1} << 17;
+  static constexpr std::size_t kSpans = std::size_t{1} << 17U;
   mutable std::mutex mutex_;
   std::vector<Span> spans_;
   std::size_t next_ = 0;
