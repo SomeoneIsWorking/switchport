@@ -12,7 +12,7 @@ Dependencies point down this list: a module uses only those below it.
 | `src/switchport/host` | The window, its events and the surface pictures appear on | `host/window.h` |
 | `src/switchport/ipc` | The message format between guest and services | `ipc/service.h` |
 | `src/switchport/kernel` | Threads, scheduling, handles, supervisor calls | `kernel/process.h`, [threads.md](threads.md) |
-| `src/switchport/loader` | Game packages, program modules and their place in memory, metadata | `loader/game_packages.h` |
+| `src/switchport/loader` | Game packages, program modules and their place in memory, metadata; a package's files by name, for the port's own use | `loader/game_packages.h`, `loader/package_files.h` |
 | `src/switchport/cpu` | Translated ARM64 execution (dynarmic) | `cpu/core.h`, [translation.md](translation.md) |
 | `src/switchport/timeline` | What the cores, the renderer and the graphics card did in the last seconds | `timeline/timeline.h` |
 | `src/switchport/history` | Files of what earlier runs needed | `history/record_file.h` |
