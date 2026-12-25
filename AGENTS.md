@@ -2,6 +2,7 @@
 
 The title-neutral Switch runtime. Global rules come from re-harness; this file holds only this repository's facts.
 
+- A new game: `docs/porting-a-game.md`, which gets what each new port teaches.
 - Where code goes: `docs/codemap.md`. NVN's own contracts: `docs/nvn.md`.
 - A title's repository holds everything about that title. No title checks here.
 - `tools/build_managed.py [packages|shaders]` publishes the two .NET libraries into `build/managed/lib`; run it after

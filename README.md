@@ -6,7 +6,7 @@ system, its services, and the NVN graphics API, which is implemented on Vulkan. 
 from a game ahead of time, and no game file, key or derived asset is part of this repository.
 
 Early work: see [docs/project-state.md](docs/project-state.md). [docs/codemap.md](docs/codemap.md) says where each
-concept lives.
+concept lives. [docs/porting-a-game.md](docs/porting-a-game.md) is the way from a game file to a released port.
 
 ## Build
 
