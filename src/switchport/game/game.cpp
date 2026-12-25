@@ -80,9 +80,7 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
 }
 
 Game::~Game() {
-  // Guest threads use the graphics driver and the services, whose threads use the guest's memory.
-  process_->stop();
-  process_->scheduler().shut_down();
+  // Their threads use the guest's memory.
   graphics_.reset();
   system_.reset();
 }
@@ -129,11 +127,11 @@ void Game::watch(std::string_view place) {
   process_->watch(module(place.substr(0, plus)).base + offset);
 }
 
-void Game::start() {
+kernel::RunningProgram Game::run() {
   if (!code_files_.own.empty()) {
     process_->remember_code(code_files_, code_identity_);
   }
-  process_->start(entry_);
+  return kernel::RunningProgram(*process_, entry_);
 }
 
 } // namespace switchport

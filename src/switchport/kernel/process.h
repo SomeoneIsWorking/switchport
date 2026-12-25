@@ -40,7 +40,8 @@ struct ProcessOptions {
   bool free_cores = false;
 };
 
-/// A host function reached from guest code. Arguments are in the core's registers.
+/// A host function reached from guest code. Arguments are in the core's registers. All are made before the program
+/// starts.
 using HostFunction = std::function<void(cpu::Core &)>;
 
 /// The guest program: its memory, threads, handles and the emulated cores that run it.
@@ -98,7 +99,6 @@ public:
   void remember_code(const history::Files &files, std::string_view key) {
     code_.remember(files, key);
   }
-  void start(std::uint64_t entry);
   /// Waits until the program ends or `stop` is called.
   /// True once the program ended; false when the time ran out first.
   bool wait(std::chrono::milliseconds timeout);
@@ -133,6 +133,9 @@ public:
   [[nodiscard]] std::string describe() const;
 
 private:
+  friend class RunningProgram;
+
+  void start(std::uint64_t entry);
   void supervisor_call(cpu::Core &core, std::uint32_t number) override;
   void fault(cpu::Core &core, std::uint64_t pc, std::uint64_t address, const char *what) override;
   std::uint32_t add_host_function(std::string name, HostFunction function, bool is_watch = false);
@@ -168,10 +171,24 @@ private:
   std::uint64_t exception_context_ = 0;
   std::uint64_t next_tls_ = 0;
   std::mutex threads_mutex_;
+  bool started_ = false;
   std::atomic<bool> stopping_{false};
   std::atomic<bool> faulted_ = false;
   std::mutex end_mutex_;
   std::condition_variable ended_;
+};
+
+/// The program of a process running. All its threads have ended when this is gone, so make it after everything that
+/// host functions use.
+class RunningProgram {
+public:
+  RunningProgram(Process &process, std::uint64_t entry);
+  ~RunningProgram();
+  RunningProgram(const RunningProgram &) = delete;
+  RunningProgram &operator=(const RunningProgram &) = delete;
+
+private:
+  Process &process_;
 };
 
 } // namespace switchport::kernel

@@ -61,7 +61,19 @@ Process::~Process() {
   scheduler_.shut_down();
 }
 
+RunningProgram::RunningProgram(Process &process, std::uint64_t entry) : process_(process) {
+  process_.start(entry);
+}
+
+RunningProgram::~RunningProgram() {
+  process_.stop();
+  process_.scheduler().shut_down();
+}
+
 std::uint32_t Process::add_host_function(std::string name, HostFunction function, bool is_watch) {
+  if (started_) {
+    throw std::logic_error(std::format("{} is made after the program started", name));
+  }
   host_functions_.push_back({std::move(name), std::move(function), is_watch});
   return static_cast<std::uint32_t>(host_functions_.size() - 1);
 }
@@ -184,6 +196,7 @@ std::string Process::locate(std::uint64_t address) const {
 }
 
 void Process::start(std::uint64_t entry) {
+  started_ = true;
   const memory::Range &stacks = memory_.stack();
   const std::uint64_t stack_base = stacks.end() - options_.main_stack_size - memory::kPageSize;
   memory_.commit(stack_base, options_.main_stack_size, memory::Kind::Stack, memory::kRead | memory::kWrite);
@@ -263,12 +276,8 @@ void Process::invalidate_code(std::uint64_t base, std::uint64_t size) {
 void Process::run_thread(std::size_t index, Thread &thread) {
   cpu::Core &core = *cores_[index];
   current_[index] = &thread;
-  if (thread.wake_x0) {
-    thread.context.x[0] = *std::exchange(thread.wake_x0, std::nullopt);
-  }
-  if (thread.wake_x1) {
-    thread.context.x[1] = *std::exchange(thread.wake_x1, std::nullopt);
-  }
+  thread.context.x[0] = std::exchange(thread.wake_x0, std::nullopt).value_or(thread.context.x[0]);
+  thread.context.x[1] = std::exchange(thread.wake_x1, std::nullopt).value_or(thread.context.x[1]);
   core.load(thread.context);
   core.run();
   core.save(thread.context);

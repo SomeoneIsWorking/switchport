@@ -68,7 +68,8 @@ public:
   [[nodiscard]] std::optional<std::uint64_t> find_export(std::string_view name) const;
   [[nodiscard]] const kernel::Module &module(std::string_view name) const;
 
-  void start();
+  /// Starts the program, which runs as long as the result exists.
+  [[nodiscard]] kernel::RunningProgram run();
 
 private:
   void load_modules();
