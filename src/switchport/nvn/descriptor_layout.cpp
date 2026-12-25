@@ -18,7 +18,7 @@ DescriptorLayout::DescriptorLayout(const GpuDevice &device) : device_(device) {
                                         .pushConstantRangeCount = 0,
                                         .pPushConstantRanges = nullptr};
   check(vkCreatePipelineLayout(device.handle(), &info, nullptr, &pipeline_), "create the pipeline layout");
-  for (std::uint32_t binding = 1; binding < kBindings; ++binding) {
+  for (std::uint32_t binding = 1; device.shader_use() == ShaderUse::Objects && binding < kBindings; ++binding) {
     VkDeviceSize offset = 0;
     vkGetDescriptorSetLayoutBindingOffsetEXT(device.handle(), stage, binding, &offset);
     offsets_.at(binding) = static_cast<std::uint32_t>(offset);
@@ -81,11 +81,14 @@ VkDescriptorSetLayout DescriptorLayout::create_set(std::uint32_t first, std::uin
                         .stageFlags = VK_SHADER_STAGE_ALL,
                         .pImmutableSamplers = nullptr});
   }
-  const VkDescriptorSetLayoutCreateInfo info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-                                             .pNext = nullptr,
-                                             .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT,
-                                             .bindingCount = count,
-                                             .pBindings = bindings.data()};
+  const VkDescriptorSetLayoutCreateInfo info{
+      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = device_.shader_use() == ShaderUse::Objects
+                   ? VkDescriptorSetLayoutCreateFlags{VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT}
+                   : 0,
+      .bindingCount = count,
+      .pBindings = bindings.data()};
   VkDescriptorSetLayout layout = VK_NULL_HANDLE;
   check(vkCreateDescriptorSetLayout(device_.handle(), &info, nullptr, &layout), "create a descriptor layout");
   return layout;

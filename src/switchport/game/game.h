@@ -28,6 +28,8 @@ struct GameOptions {
   std::vector<std::string> watches;
   /// For maintainers: where every shader is written as SPIR-V; empty for nowhere.
   std::filesystem::path shader_folder;
+  /// For maintainers: how shaders are drawn with; without it the graphics driver decides.
+  std::optional<nvn::ShaderUse> shader_use;
   /// For maintainers: where the game's sound is recorded, hidden runs included; empty for nowhere.
   std::filesystem::path sound_folder;
   /// Where what this run needed is written down to prepare the next one; empty for nowhere.

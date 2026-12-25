@@ -17,7 +17,13 @@ struct TargetShape {
   bool has_depth = false;
   bool has_stencil = false;
   std::array<NVNformat, kColorTargets> formats{};
+  /// Of the views that are drawn into.
+  std::array<VkFormat, kColorTargets> color_formats{};
+  VkFormat depth_format = VK_FORMAT_UNDEFINED;
+  VkFormat stencil_format = VK_FORMAT_UNDEFINED;
 };
+
+[[nodiscard]] VkPrimitiveTopology topology(std::uint32_t primitive);
 
 /// NVN's fixed-function state: it lasts from command buffer to command buffer, and `apply` gives Vulkan what changed.
 class DrawState {

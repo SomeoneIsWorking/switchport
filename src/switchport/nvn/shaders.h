@@ -28,6 +28,7 @@ enum SamplerKind : std::uint16_t {
   kSamplerCube = 5,
   kSamplerArray = 1 << 8,
   kSamplerMultisample = 1 << 9,
+  kSamplerShadow = 1 << 10,
 };
 [[nodiscard]] std::uint16_t sampler_kind(NVNtextureTarget target);
 
@@ -102,11 +103,18 @@ struct ShaderResource {
   /// The slot the texture or image comes from, and what was in it when the shader was translated.
   std::optional<std::uint32_t> bound_slot;
   std::uint16_t bound_kind = kSamplerNone;
+  /// What the shader reads it as, which a program may leave different from what it binds.
+  std::uint16_t read_kind = kSamplerNone;
   std::uint8_t bound_format = 0;
 };
 
 struct ShaderVariant {
+  /// One of the two, as the device was opened for; none when the driver refused it.
   VkShaderEXT handle = VK_NULL_HANDLE;
+  VkShaderModule module = VK_NULL_HANDLE;
+  [[nodiscard]] bool usable() const {
+    return handle != VK_NULL_HANDLE || module != VK_NULL_HANDLE;
+  }
   ShaderState state;
   std::vector<ShaderResource> resources;
   /// Bytes of the descriptor set up to the last resource.
@@ -130,6 +138,8 @@ struct ShaderCode {
   std::vector<std::unique_ptr<ShaderVariant>> variants;
   GpuBuffer constants_buffer;
 };
+
+[[nodiscard]] VkShaderStageFlagBits vulkan_stage(NVNshaderStage stage);
 
 /// The graphics stage that reads what this one writes; null after the last.
 [[nodiscard]] const ShaderCode *stage_after(const std::array<ShaderCode *, kStages> &stages, NVNshaderStage stage);
@@ -163,17 +173,21 @@ public:
 
   /// The translation that fits what is bound, made now if there is none; null when it cannot be translated.
   const ShaderVariant *find(ShaderCode &code, const ShaderState &state, const BoundSlots &slots);
-  VkDeviceAddress constants(ShaderCode &code) const;
-  /// A translation nobody else has: the caller destroys its shader.
+  /// Empty when it has none.
+  const GpuBuffer &constants(ShaderCode &code) const;
+  /// A translation nobody else has: `destroy` takes it back.
   [[nodiscard]] std::unique_ptr<ShaderVariant>
   translate(const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const;
+  void destroy(const ShaderVariant &variant) const;
   [[nodiscard]] std::uint64_t translations() const {
     return translations_;
   }
 
 private:
   void write(const ShaderCode &code, std::span<const std::uint32_t> words) const;
-  [[nodiscard]] VkShaderEXT create(const ShaderCode &code, std::span<const std::uint32_t> words) const;
+  [[nodiscard]] VkResult
+  create_object(ShaderVariant &variant, const ShaderCode &code, std::span<const std::uint32_t> words) const;
+  void create(ShaderVariant &variant, const ShaderCode &code, std::span<const std::uint32_t> words) const;
 
   const GpuDevice &device_;
   const DescriptorLayout &layout_;

@@ -4,6 +4,7 @@
 #include "switchport/kernel/process.h"
 #include "switchport/nvn/frame.h"
 #include "switchport/nvn/redrawn_pictures.h"
+#include "switchport/nvn/shader_use.h"
 
 #include <chrono>
 #include <cstdint>
@@ -21,12 +22,14 @@ class PictureSurface;
 
 namespace switchport::nvn {
 
-/// Where shaders are kept; empty paths for nowhere.
-struct ShaderFiles {
+/// Empty paths for nowhere.
+struct ShaderOptions {
   /// For maintainers: every translation as SPIR-V.
   std::filesystem::path dump_folder;
   /// What this run translates, to prepare the next one.
   history::Files history;
+  /// For maintainers; without it the graphics driver decides.
+  std::optional<ShaderUse> use;
 };
 
 /// NVN for one process: takes the place of the graphics driver inside the guest's SDK.
@@ -40,7 +43,7 @@ public:
   Driver(kernel::Process &process,
          const FindExport &find_export,
          const host::PictureSurface *surface,
-         const ShaderFiles &shader_files);
+         const ShaderOptions &shader_options);
   ~Driver();
   Driver(const Driver &) = delete;
   Driver &operator=(const Driver &) = delete;

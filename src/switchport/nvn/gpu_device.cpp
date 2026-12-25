@@ -14,8 +14,6 @@ namespace switchport::nvn {
 namespace {
 
 constexpr std::array kDeviceExtensions = {
-    VK_EXT_SHADER_OBJECT_EXTENSION_NAME,
-    VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME,
     VK_EXT_ROBUSTNESS_2_EXTENSION_NAME,
     VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME,
     VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME,
@@ -26,6 +24,12 @@ constexpr std::array kDeviceExtensions = {
     VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME,
     VK_KHR_SWAPCHAIN_EXTENSION_NAME,
 };
+/// One of the two groups is needed, `ShaderUse` says for what.
+constexpr std::array kObjectsExtensions = {VK_EXT_SHADER_OBJECT_EXTENSION_NAME,
+                                           VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME};
+constexpr std::array kPipelinesExtensions = {VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME,
+                                             VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME,
+                                             VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME};
 /// One of the two groups is needed, `SharedPages` says for what.
 constexpr std::array kPlacedPagesExtensions = {VK_KHR_MAP_MEMORY_2_EXTENSION_NAME,
                                                VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME};
@@ -52,6 +56,9 @@ struct FeatureChain {
   VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisors{};
   VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed_maps{};
   VkPhysicalDeviceFaultFeaturesEXT fault{};
+  VkPhysicalDeviceExtendedDynamicState2FeaturesEXT dynamic2{};
+  VkPhysicalDeviceExtendedDynamicState3FeaturesEXT dynamic3{};
+  VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT dynamic_vertices{};
 
   FeatureChain() {
     void **tail = &base.pNext;
@@ -75,9 +82,39 @@ struct FeatureChain {
     link(small_indices, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES_EXT);
     link(placed_maps, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
     link(fault, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT);
+    link(dynamic2, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT);
+    link(dynamic3, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT);
+    link(dynamic_vertices, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT);
   }
   FeatureChain(const FeatureChain &) = delete;
   FeatureChain &operator=(const FeatureChain &) = delete;
+
+  /// Everything `ShaderUse::Pipelines` leaves out of its pipelines.
+  [[nodiscard]] bool has_dynamic_state() const {
+    const std::array needed{dynamic2.extendedDynamicState2LogicOp,
+                            dynamic2.extendedDynamicState2PatchControlPoints,
+                            dynamic3.extendedDynamicState3TessellationDomainOrigin,
+                            dynamic3.extendedDynamicState3DepthClampEnable,
+                            dynamic3.extendedDynamicState3PolygonMode,
+                            dynamic3.extendedDynamicState3RasterizationSamples,
+                            dynamic3.extendedDynamicState3SampleMask,
+                            dynamic3.extendedDynamicState3AlphaToCoverageEnable,
+                            dynamic3.extendedDynamicState3AlphaToOneEnable,
+                            dynamic3.extendedDynamicState3LogicOpEnable,
+                            dynamic3.extendedDynamicState3ColorBlendEnable,
+                            dynamic3.extendedDynamicState3ColorBlendEquation,
+                            dynamic3.extendedDynamicState3ColorWriteMask,
+                            dynamic3.extendedDynamicState3DepthClipEnable,
+                            dynamic3.extendedDynamicState3ProvokingVertexMode,
+                            dynamic3.extendedDynamicState3DepthClipNegativeOneToOne,
+                            dynamic_vertices.vertexInputDynamicState};
+    return std::ranges::all_of(needed, [](VkBool32 feature) {
+      return feature != VK_FALSE;
+    });
+  }
+  [[nodiscard]] bool has_objects() const {
+    return shader_object.shaderObject != VK_FALSE && descriptor_buffer.descriptorBuffer != VK_FALSE;
+  }
 
   /// A device opened without an extension must not be asked for its features.
   template <typename Structure> void leave_out(const Structure &structure) {
@@ -117,6 +154,9 @@ bool has_extensions(VkPhysicalDevice device) {
       missing.append(" ").append(name);
     }
   }
+  if (!has_all(found, kObjectsExtensions) && !has_all(found, kPipelinesExtensions)) {
+    missing.append(" ").append(kObjectsExtensions.front());
+  }
   if (!has_all(found, kPlacedPagesExtensions) && !has_all(found, kImportedPagesExtensions)) {
     missing.append(" ").append(kImportedPagesExtensions.front());
   }
@@ -147,10 +187,10 @@ void check(VkResult result, const char *what) {
   }
 }
 
-GpuDevice::GpuDevice(std::span<const char *const> instance_extensions) {
+GpuDevice::GpuDevice(std::span<const char *const> instance_extensions, std::optional<ShaderUse> wish) {
   check(volkInitialize(), "find the Vulkan driver");
   create_instance(instance_extensions);
-  pick_physical_device();
+  pick_physical_device(wish);
   create_device();
   create_allocator();
 }
@@ -181,7 +221,7 @@ void GpuDevice::create_instance(std::span<const char *const> extensions) {
   volkLoadInstanceOnly(instance_);
 }
 
-void GpuDevice::pick_physical_device() {
+void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish) {
   std::uint32_t count = 0;
   vkEnumeratePhysicalDevices(instance_, &count, nullptr);
   std::vector<VkPhysicalDevice> devices(count);
@@ -203,13 +243,20 @@ void GpuDevice::pick_physical_device() {
   VkPhysicalDeviceVulkan11Properties vulkan11{};
   vulkan11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES;
   vulkan11.pNext = &descriptor_;
+  VkPhysicalDeviceDriverProperties driver{};
+  driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
+  driver.pNext = &vulkan11;
   VkPhysicalDeviceProperties2 properties{};
   properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-  properties.pNext = &vulkan11;
+  properties.pNext = &driver;
   vkGetPhysicalDeviceProperties2(physical_, &properties);
   limits_ = properties.properties.limits;
   subgroup_size_ = vulkan11.subgroupSize;
-  lucent::info("gpu", "{}", properties.properties.deviceName);
+  // NVIDIA's driver loses the card on Windows with shader objects and descriptor buffers.
+  const ShaderUse usual =
+      driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY ? ShaderUse::Pipelines : ShaderUse::Objects;
+  shader_use_ = wish.value_or(usual);
+  lucent::info("gpu", "{}, driver {} {}", properties.properties.deviceName, driver.driverName, driver.driverInfo);
 
   std::uint32_t families = 0;
   vkGetPhysicalDeviceQueueFamilyProperties(physical_, &families, nullptr);
@@ -229,13 +276,27 @@ void GpuDevice::create_device() {
   // Everything these structures name is wanted wherever the driver has it.
   FeatureChain features;
   vkGetPhysicalDeviceFeatures2(physical_, &features.base);
-  if (features.shader_object.shaderObject == VK_FALSE || features.descriptor_buffer.descriptorBuffer == VK_FALSE ||
-      features.robustness.nullDescriptor == VK_FALSE) {
-    throw std::runtime_error(
-        "the graphics driver lacks shader objects, descriptor buffers or null descriptors: update it");
-  }
   const std::vector<VkExtensionProperties> found = extensions_of(physical_);
+  const bool objects = has_all(found, kObjectsExtensions) && features.has_objects();
+  const bool pipelines = has_all(found, kPipelinesExtensions) && features.has_dynamic_state();
+  if ((!objects && !pipelines) || features.robustness.nullDescriptor == VK_FALSE) {
+    throw std::runtime_error("the graphics driver lacks what the port draws with: update it");
+  }
+  if (!objects || !pipelines) {
+    shader_use_ = objects ? ShaderUse::Objects : ShaderUse::Pipelines;
+  }
   std::vector<const char *> extensions(kDeviceExtensions.begin(), kDeviceExtensions.end());
+  if (shader_use_ == ShaderUse::Objects) {
+    extensions.insert(extensions.end(), kObjectsExtensions.begin(), kObjectsExtensions.end());
+    features.leave_out(features.dynamic2);
+    features.leave_out(features.dynamic3);
+    features.leave_out(features.dynamic_vertices);
+  } else {
+    extensions.insert(extensions.end(), kPipelinesExtensions.begin(), kPipelinesExtensions.end());
+    features.leave_out(features.shader_object);
+    features.leave_out(features.descriptor_buffer);
+  }
+  lucent::info("gpu", "shaders are used as {}", shader_use_ == ShaderUse::Objects ? "objects" : "pipelines");
   if (has_all(found, kPlacedPagesExtensions) && features.placed_maps.memoryMapPlaced != VK_FALSE &&
       features.placed_maps.memoryUnmapReserve != VK_FALSE) {
     shared_pages_ = SharedPages::Placed;

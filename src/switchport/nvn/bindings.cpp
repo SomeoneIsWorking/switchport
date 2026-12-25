@@ -55,6 +55,38 @@ NVNformat format_of(const TextureDescriptor &texture) {
                                                               : texture.texture->shape.format;
 }
 
+/// Whether a shader that reads this kind can read the texture at all, whatever its layers.
+bool can_read(const TextureDescriptor &texture, std::uint16_t read_kind) {
+  return read_kind == kSamplerNone || ((sampler_kind(target_of(texture)) ^ read_kind) & ~kSamplerArray) == 0;
+}
+
+/// The view as a shader reads it that differs from it only in having layers or not: the console takes either.
+TextureViewRecord view_for(const TextureDescriptor &texture, std::uint16_t read_kind) {
+  TextureViewRecord view = texture.view;
+  const std::uint16_t kind = sampler_kind(target_of(texture));
+  if (read_kind != kSamplerNone && (kind ^ read_kind) == kSamplerArray) {
+    const auto layered = [read_kind](NVNtextureTarget one, NVNtextureTarget many) {
+      return static_cast<std::uint8_t>((read_kind & kSamplerArray) != 0 ? many : one);
+    };
+    view.set |= TextureViewRecord::kTarget;
+    switch (read_kind & ~kSamplerArray) {
+    case kSampler1D:
+      view.target = layered(NVN_TEXTURE_TARGET_1D, NVN_TEXTURE_TARGET_1D_ARRAY);
+      break;
+    case kSamplerCube:
+      view.target = layered(NVN_TEXTURE_TARGET_CUBEMAP, NVN_TEXTURE_TARGET_CUBEMAP_ARRAY);
+      break;
+    case kSampler2D | kSamplerMultisample:
+      view.target = layered(NVN_TEXTURE_TARGET_2D_MULTISAMPLE, NVN_TEXTURE_TARGET_2D_MULTISAMPLE_ARRAY);
+      break;
+    default:
+      view.target = layered(NVN_TEXTURE_TARGET_2D, NVN_TEXTURE_TARGET_2D_ARRAY);
+      break;
+    }
+  }
+  return view;
+}
+
 template <typename Slots, typename Command> void store(Slots &slots, const Command &command) {
   for (std::uint32_t i = 0; i < command.count && command.first + i < slots.size(); ++i) {
     slots.at(command.first + i) = trailing(command)[i];
@@ -96,15 +128,19 @@ Bindings::Bindings(const GpuDevice &device,
                    ImageStore &images,
                    ShaderStore &shaders,
                    FrameTrace &trace)
-    : device_(device), layout_(layout), stream_(stream), pools_(pools), images_(images), shaders_(shaders),
-      trace_(trace), samplers_(device), no_sampler_(samplers_.intern({})->handle) {}
+    : device_(device), stream_(stream), pools_(pools), images_(images), shaders_(shaders), trace_(trace),
+      sets_(make_descriptor_sets(device, layout, stream)), samplers_(device),
+      no_sampler_(samplers_.intern({})->handle) {
+  nothing_.sampler = no_sampler_;
+  sets_->prepare(nothing_);
+}
 
 void Bindings::forget() {
   for (Stage &stage : stages_) {
     stage.dirty = true;
   }
   vertex_buffers_changed_ = true;
-  descriptor_buffer_ = 0;
+  sets_->forget();
 }
 
 void Bindings::take(const BindBuffers &command) {
@@ -171,40 +207,30 @@ const SamplerInfo *Bindings::sampler(std::uint64_t handle) const {
   return sampler_pool_ == nullptr ? nullptr : sampler_pool_[handle >> kSamplerShift & 0xFFF].sampler;
 }
 
-std::uint64_t Bindings::clamp(VkDeviceAddress address, std::uint64_t size) const {
+BufferPlace Bindings::place(VkDeviceAddress address, std::uint64_t size) const {
   const auto place = pools_.find(address);
-  return place ? std::min(size, place->left()) : 0;
+  return place ? BufferPlace{.buffer = place->pool->buffer(),
+                             .offset = place->offset,
+                             .address = address,
+                             .size = std::min(size, place->left())}
+               : BufferPlace{};
 }
 
-Transient Bindings::take_descriptors(std::uint32_t bytes) {
-  const Transient memory =
-      stream_.descriptors().take(bytes, device_.descriptor_sizes().descriptorBufferOffsetAlignment);
-  if (memory.address - memory.offset != descriptor_buffer_) {
-    // Sets are found by offset, so those in the last piece have to be written again.
+void Bindings::begin_set(DescriptorSets::Kind kind, std::uint32_t bytes) {
+  const std::uint64_t before = sets_->memory();
+  sets_->begin(kind, bytes);
+  if (sets_->memory() != before) {
+    // The sets made before have to be written again.
     for (Stage &stage : stages_) {
       stage.dirty = true;
     }
-    descriptor_buffer_ = memory.address - memory.offset;
   }
-  return memory;
 }
 
-std::uint64_t Bindings::write_support_set(VkDeviceAddress address, std::uint64_t size) {
-  const Transient memory =
-      take_descriptors(static_cast<std::uint32_t>(device_.descriptor_sizes().robustUniformBufferDescriptorSize));
-  const VkDescriptorAddressInfoEXT place{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_ADDRESS_INFO_EXT,
-                                         .pNext = nullptr,
-                                         .address = address,
-                                         .range = size,
-                                         .format = VK_FORMAT_UNDEFINED};
-  VkDescriptorGetInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT,
-                              .pNext = nullptr,
-                              .type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                              .data = {}};
-  info.data.pUniformBuffer = &place;
-  vkGetDescriptorEXT(
-      device_.handle(), &info, device_.descriptor_sizes().robustUniformBufferDescriptorSize, memory.data);
-  return memory.offset;
+std::uint64_t Bindings::write_support_set(const BufferPlace &buffer) {
+  begin_set(DescriptorSets::Kind::Support, 0);
+  sets_->buffer(0, buffer);
+  return sets_->end();
 }
 
 Bindings::Set Bindings::prepare(NVNshaderStage which,
@@ -227,60 +253,47 @@ Bindings::Set Bindings::prepare(NVNshaderStage which,
     }
   }
   if (!stage.dirty) {
-    return {.variant = variant, .offset = stage.set_offset, .changed = false};
+    return {.variant = variant, .set = stage.set, .changed = false};
   }
-  const Transient memory = take_descriptors(std::max(variant->descriptor_bytes, 1U));
-  describe(stage, *variant, code, memory.data, groups);
-  stage.set_offset = memory.offset;
+  begin_set(DescriptorSets::Kind::Stage, variant->descriptor_bytes);
+  describe(stage, *variant, code, groups);
+  stage.set = sets_->end();
   // An address taken from the program's own buffers can change without a bind.
   stage.dirty = std::ranges::any_of(variant->resources, [](const ShaderResource &resource) {
     return resource.kind == ResourceKind::StorageBuffer && resource.slot != kDriverBuffer;
   });
-  return {.variant = variant, .offset = stage.set_offset, .changed = true};
+  return {.variant = variant, .set = stage.set, .changed = true};
 }
 
 void Bindings::describe(Stage &stage,
                         const ShaderVariant &variant,
                         ShaderCode &code,
-                        std::uint8_t *set,
                         const std::array<std::uint32_t, 3> &groups) {
   for (const ShaderResource &resource : variant.resources) {
     switch (resource.kind) {
     case ResourceKind::UniformBuffer:
-      describe_uniform(stage, resource, code, set, groups);
+      describe_uniform(stage, resource, code, groups);
       break;
     case ResourceKind::StorageBuffer:
-      describe_storage(stage, resource, code.stage, set);
+      describe_storage(stage, resource, code.stage);
       break;
     case ResourceKind::Texture:
-      describe_texture(stage, resource, set);
+      describe_texture(stage, resource);
       break;
     case ResourceKind::Image:
-      describe_image(stage, resource, set);
+      describe_image(stage, resource);
       break;
     }
   }
 }
 
-void Bindings::write(std::uint8_t *set, std::uint32_t binding, const VkDescriptorGetInfoEXT &info) const {
-  vkGetDescriptorEXT(device_.handle(), &info, layout_.descriptor_bytes(binding), set + layout_.offset(binding));
+namespace {
+
+BufferPlace whole(const Transient &memory, std::uint64_t size) {
+  return {.buffer = memory.buffer, .offset = memory.offset, .address = memory.address, .size = size};
 }
 
-void Bindings::write_buffer(
-    std::uint8_t *set, std::uint32_t binding, VkDeviceAddress address, std::uint64_t size, VkFormat format) const {
-  const VkDescriptorAddressInfoEXT place{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_ADDRESS_INFO_EXT,
-                                         .pNext = nullptr,
-                                         .address = address,
-                                         .range = size,
-                                         .format = format};
-  VkDescriptorGetInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT,
-                              .pNext = nullptr,
-                              .type = DescriptorLayout::type(binding),
-                              .data = {}};
-  // Every member of the union is the same pointer; none means a null descriptor.
-  info.data.pUniformBuffer = address != 0 && size != 0 ? &place : nullptr;
-  write(set, binding, info);
-}
+} // namespace
 
 Transient
 Bindings::driver_constants(const Stage &stage, NVNshaderStage which, const std::array<std::uint32_t, 3> &groups) {
@@ -314,21 +327,25 @@ Transient Bindings::handle_table(const Stage &stage) {
 void Bindings::describe_uniform(const Stage &stage,
                                 const ShaderResource &resource,
                                 ShaderCode &code,
-                                std::uint8_t *set,
                                 const std::array<std::uint32_t, 3> &groups) {
   switch (resource.slot) {
   case kDriverBuffer:
-    write_buffer(set, resource.binding, driver_constants(stage, code.stage, groups).address, kDriverBufferBytes);
+    sets_->buffer(resource.binding, whole(driver_constants(stage, code.stage, groups), kDriverBufferBytes));
     return;
   case kConstantsBuffer:
     trace_constants(code);
-    write_buffer(set,
-                 resource.binding,
-                 shaders_.constants(code),
-                 std::min<std::uint64_t>(code.constants.size(), kLargestUniform));
+    if (const GpuBuffer &constants = shaders_.constants(code)) {
+      sets_->buffer(resource.binding,
+                    {.buffer = constants.handle(),
+                     .offset = 0,
+                     .address = constants.address(),
+                     .size = std::min<std::uint64_t>(code.constants.size(), kLargestUniform)});
+    } else {
+      sets_->buffer(resource.binding, {});
+    }
     return;
   case kHandleBuffer:
-    write_buffer(set, resource.binding, handle_table(stage).address, kHandleTableBytes);
+    sets_->buffer(resource.binding, whole(handle_table(stage), kHandleTableBytes));
     return;
   default:
     break;
@@ -343,7 +360,7 @@ void Bindings::describe_uniform(const Stage &stage,
                 range.size,
                 words(pools_, range, 512));
   }
-  write_buffer(set, resource.binding, range.address, clamp(range.address, std::min(range.size, kLargestUniform)));
+  sets_->buffer(resource.binding, place(range.address, std::min(range.size, kLargestUniform)));
 }
 
 void Bindings::trace_constants(const ShaderCode &code) {
@@ -375,15 +392,11 @@ void Bindings::trace_buffer(std::string_view kind,
   }
 }
 
-void Bindings::describe_storage(const Stage &stage,
-                                const ShaderResource &resource,
-                                NVNshaderStage which,
-                                std::uint8_t *set) {
+void Bindings::describe_storage(const Stage &stage, const ShaderResource &resource, NVNshaderStage which) {
   NVNbufferRange range{};
   if (resource.slot == kDriverBuffer) {
     const std::uint32_t slot = (resource.offset - storage_table(which)) / kStorageEntryBytes;
     range = slot < stage.storage.size() ? stage.storage.at(slot) : NVNbufferRange{};
-    range.size = clamp(range.address, range.size);
   } else if (resource.slot >= kFirstProgramBuffer && resource.slot - kFirstProgramBuffer < stage.uniform.size()) {
     const NVNbufferRange &holder = stage.uniform.at(resource.slot - kFirstProgramBuffer);
     const std::uint8_t *address = resource.offset + sizeof(range.address) <= holder.size
@@ -391,13 +404,19 @@ void Bindings::describe_storage(const Stage &stage,
                                       : nullptr;
     if (address != nullptr) {
       std::memcpy(&range.address, address, sizeof(range.address));
-      range.size = clamp(range.address, device_.limits().maxStorageBufferRange);
+      range.size = device_.limits().maxStorageBufferRange;
     }
   }
-  trace_buffer(resource.is_written ? "storage, written," : "storage", resource, range.address, range.size);
+  BufferPlace held = place(range.address, range.size);
+  trace_buffer(resource.is_written ? "storage, written," : "storage", resource, held.address, held.size);
   // The shader adds what this takes off the address.
-  const std::uint64_t excess = range.address % device_.limits().minStorageBufferOffsetAlignment;
-  write_buffer(set, resource.binding, range.address - excess, range.size == 0 ? 0 : range.size + excess);
+  if (held.size != 0) {
+    const std::uint64_t excess = held.address % device_.limits().minStorageBufferOffsetAlignment;
+    held.address -= excess;
+    held.offset -= excess;
+    held.size += excess;
+  }
+  sets_->buffer(resource.binding, held);
 }
 
 std::uint32_t Bindings::handle_word(const Stage &stage, std::uint32_t buffer, std::uint32_t offset) const {
@@ -440,39 +459,43 @@ std::uint64_t Bindings::handle_of(const Stage &stage, const ShaderResource &reso
   }
 }
 
-void Bindings::describe_texture(const Stage &stage, const ShaderResource &resource, std::uint8_t *set) {
+void Bindings::describe_texels(const ShaderResource &resource, const TextureDescriptor &texture) {
+  const TextureInfo &what = *texture.texture;
+  Pool *pool = what.pool;
+  const BufferPlace held =
+      pool == nullptr ? BufferPlace{} : place(pools_.address(*pool) + what.offset, what.layout.size());
+  if (trace_.on()) {
+    trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(texture))),
+                 resource,
+                 held.address,
+                 held.size);
+  }
+  sets_->texels(resource.binding, held, format_info(format_of(texture)).vulkan);
+}
+
+void Bindings::describe_texture(const Stage &stage, const ShaderResource &resource) {
   const std::uint64_t handle = handle_of(stage, resource);
   const TextureDescriptor *texture = this->texture(handle);
   const bool is_buffer = DescriptorLayout::type(resource.binding) == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
-  VkDescriptorGetInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT,
-                              .pNext = nullptr,
-                              .type = DescriptorLayout::type(resource.binding),
-                              .data = {}};
   if (texture == nullptr || is_buffer != (texture->texture->shape.target == NVN_TEXTURE_TARGET_BUFFER)) {
     trace_.line("    {} {} is not bound", is_buffer ? "texels" : "texture", resource.binding);
-    // Of a texture with its sampler only the texture may be left out.
-    const VkDescriptorImageInfo nothing{
-        .sampler = no_sampler_, .imageView = VK_NULL_HANDLE, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-    if (!is_buffer) {
-      info.data.pCombinedImageSampler = &nothing;
+    if (is_buffer) {
+      sets_->texels(resource.binding, {}, VK_FORMAT_UNDEFINED);
+    } else {
+      sets_->texture(resource.binding, nothing_);
     }
-    write(set, resource.binding, info);
+    return;
+  }
+  if (is_buffer) {
+    describe_texels(resource, *texture);
+    return;
+  }
+  if (!can_read(*texture, resource.read_kind)) {
+    trace_.line("    texture {} is of another kind than the shader reads", resource.binding);
+    sets_->texture(resource.binding, nothing_);
     return;
   }
   TextureInfo &what = *texture->texture;
-  if (is_buffer) {
-    Pool *pool = what.pool;
-    const VkDeviceAddress address = pool == nullptr ? 0 : pools_.address(*pool) + what.offset;
-    if (trace_.on()) {
-      trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(*texture))),
-                   resource,
-                   address,
-                   clamp(address, what.layout.size()));
-    }
-    write_buffer(
-        set, resource.binding, address, clamp(address, what.layout.size()), format_info(format_of(*texture)).vulkan);
-    return;
-  }
   const SamplerInfo *sampler = this->sampler(handle);
   if (trace_.on()) {
     trace_.line("    texture {:#x} {}x{} format {:#x} target {}, swizzle {}{}{}{}, view {}, sampler {}",
@@ -498,46 +521,36 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
   }
   const Image &image = images_.use(what, ImageStore::Intent::Read);
   CachedDescriptor &cached = cache_[handle];
-  const std::uint32_t bytes = layout_.descriptor_bytes(resource.binding);
-  if (!(cached.texture == *texture) || cached.sampler != sampler || cached.image != image.serial) {
-    cached.texture = *texture;
+  TextureDescriptor read = *texture;
+  read.view = view_for(*texture, resource.read_kind);
+  if (!(cached.texture == read) || cached.sampler != sampler || cached.image != image.serial) {
+    cached.texture = read;
     cached.sampler = sampler;
     cached.image = image.serial;
-    const VkDescriptorImageInfo combined{.sampler = sampler == nullptr ? no_sampler_ : sampler->handle,
-                                         .imageView = images_.view(what, texture->view, ViewUse::Sampled).view,
-                                         .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-    info.data.pCombinedImageSampler = &combined;
-    vkGetDescriptorEXT(device_.handle(), &info, bytes, cached.bytes.data());
+    cached.prepared.sampler = sampler == nullptr ? no_sampler_ : sampler->handle;
+    cached.prepared.view = images_.view(what, read.view, ViewUse::Sampled).view;
+    sets_->prepare(cached.prepared);
   }
-  std::memcpy(set + layout_.offset(resource.binding), cached.bytes.data(), bytes);
+  sets_->texture(resource.binding, cached.prepared);
 }
 
-void Bindings::describe_image(const Stage &stage, const ShaderResource &resource, std::uint8_t *set) {
+void Bindings::describe_image(const Stage &stage, const ShaderResource &resource) {
   const TextureDescriptor *texture = this->texture(handle_of(stage, resource));
   const bool is_buffer = DescriptorLayout::type(resource.binding) == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
-  VkDescriptorGetInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT,
-                              .pNext = nullptr,
-                              .type = DescriptorLayout::type(resource.binding),
-                              .data = {}};
   if (texture == nullptr || is_buffer != (texture->texture->shape.target == NVN_TEXTURE_TARGET_BUFFER)) {
     trace_.line("    {} {} is not bound", is_buffer ? "texels" : "texture", resource.binding);
-    write(set, resource.binding, info);
+    if (is_buffer) {
+      sets_->texels(resource.binding, {}, VK_FORMAT_UNDEFINED);
+    } else {
+      sets_->image(resource.binding, VK_NULL_HANDLE);
+    }
+    return;
+  }
+  if (is_buffer) {
+    describe_texels(resource, *texture);
     return;
   }
   TextureInfo &what = *texture->texture;
-  if (is_buffer) {
-    Pool *pool = what.pool;
-    const VkDeviceAddress address = pool == nullptr ? 0 : pools_.address(*pool) + what.offset;
-    if (trace_.on()) {
-      trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(*texture))),
-                   resource,
-                   address,
-                   clamp(address, what.layout.size()));
-    }
-    write_buffer(
-        set, resource.binding, address, clamp(address, what.layout.size()), format_info(format_of(*texture)).vulkan);
-    return;
-  }
   trace_.line("    image {:#x} {}x{} format {:#x}{}",
               what.storage,
               what.shape.width,
@@ -545,11 +558,7 @@ void Bindings::describe_image(const Stage &stage, const ShaderResource &resource
               static_cast<std::uint32_t>(what.shape.format),
               resource.is_written ? ", written" : "");
   images_.use(what, resource.is_written ? ImageStore::Intent::Write : ImageStore::Intent::Read, true);
-  const VkDescriptorImageInfo place{.sampler = VK_NULL_HANDLE,
-                                    .imageView = images_.view(what, texture->view, ViewUse::Storage).view,
-                                    .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-  info.data.pStorageImage = &place;
-  write(set, resource.binding, info);
+  sets_->image(resource.binding, images_.view(what, texture->view, ViewUse::Storage).view);
 }
 
 } // namespace switchport::nvn

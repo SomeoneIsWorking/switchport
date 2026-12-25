@@ -86,7 +86,11 @@ Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
                                          pass_.leave();
                                        }),
       shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_, trace_),
-      transfers_(stream_, pools_, images_), probe_(stream_, images_) {}
+      transfers_(stream_, pools_, images_), probe_(stream_, images_) {
+  if (device.shader_use() == ShaderUse::Pipelines) {
+    pipelines_.emplace(device, layout_);
+  }
+}
 
 Renderer::~Renderer() {
   device_.wait_idle();
@@ -128,7 +132,7 @@ void Renderer::flush(const PresentSync &present) {
   barrier_waiting_ = false;
   dispatched_ = false;
   bound_descriptors_ = 0;
-  support_buffer_ = 0;
+  support_buffer_ = {};
   since_flush_ = 0;
 }
 
@@ -316,7 +320,7 @@ void Renderer::bind(const BindProgram &command) {
 void Renderer::update_support(bool compute) {
   const Viewport &viewport = state_.viewport();
   const std::array<float, 4> size = {viewport.width, viewport.height, compute ? 1.0F : 0.0F, 0};
-  if (support_buffer_ == 0 || size != support_viewport_) {
+  if (support_buffer_.size == 0 || size != support_viewport_) {
     const Transient memory = stream_.transient().take(sizeof(SupportBuffer), 256);
     SupportBuffer values;
     values.viewport_inverse = {
@@ -326,43 +330,58 @@ void Renderer::update_support(bool compute) {
       scale[0] = 1;
     }
     std::memcpy(memory.data, &values, sizeof(values));
-    support_buffer_ = memory.address;
+    support_buffer_ = {
+        .buffer = memory.buffer, .offset = memory.offset, .address = memory.address, .size = sizeof(SupportBuffer)};
     support_viewport_ = size;
-    support_set_ = bindings_.write_support_set(support_buffer_, sizeof(SupportBuffer));
+    support_set_ = bindings_.write_support_set(support_buffer_);
     bound_descriptors_ = 0;
-  } else if (bindings_.descriptor_buffer() != bound_descriptors_) {
-    support_set_ = bindings_.write_support_set(support_buffer_, sizeof(SupportBuffer));
+  } else if (bindings_.sets().memory() != bound_descriptors_) {
+    support_set_ = bindings_.write_support_set(support_buffer_);
   }
 }
 
 void Renderer::bind_sets(VkPipelineBindPoint point,
-                         std::span<const std::uint32_t> sets,
-                         std::span<const VkDeviceSize> offsets) {
-  constexpr std::uint32_t kFirstBuffer = 0;
-  for (std::size_t i = 0; i < sets.size(); ++i) {
-    vkCmdSetDescriptorBufferOffsetsEXT(
-        stream_.commands(), point, layout_.pipeline(), sets[i], 1, &kFirstBuffer, &offsets[i]);
+                         std::span<const std::uint32_t> numbers,
+                         std::span<const std::uint64_t> sets) {
+  for (std::size_t i = 0; i < numbers.size(); ++i) {
+    bindings_.sets().bind(stream_.commands(), point, numbers[i], sets[i]);
   }
 }
 
-void Renderer::bind_shaders(const std::array<Bindings::Set, kStages> &sets) {
-  std::array<VkShaderEXT, kGraphicsStages.size()> shaders{};
+bool Renderer::bind_shaders(const std::array<Bindings::Set, kStages> &sets, std::uint32_t primitive) {
   bool changed = !shaders_known_;
+  std::array<const ShaderVariant *, kGraphicsStages.size()> shaders{};
   for (std::size_t stage = 0; stage < kGraphicsStages.size(); ++stage) {
-    shaders.at(stage) = sets.at(stage).variant == nullptr ? VK_NULL_HANDLE : sets.at(stage).variant->handle;
+    shaders.at(stage) = sets.at(stage).variant;
     changed = changed || shaders.at(stage) != bound_shaders_.at(stage);
-    bound_shaders_.at(stage) = shaders.at(stage);
   }
-  if (changed) {
+  if (pipelines_) {
+    VkPipeline pipeline = pipelines_->graphics(shaders, pass_.shape(), primitive);
+    if (pipeline == VK_NULL_HANDLE) {
+      return false;
+    }
+    if (pipeline != bound_pipeline_ || !shaders_known_) {
+      bound_pipeline_ = pipeline;
+      vkCmdBindPipeline(stream_.commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    }
+  } else if (changed) {
+    std::array<VkShaderEXT, kGraphicsStages.size()> handles{};
+    std::ranges::transform(shaders, handles.begin(), [](const ShaderVariant *shader) {
+      return shader == nullptr ? VK_NULL_HANDLE : shader->handle;
+    });
     vkCmdBindShadersEXT(
-        stream_.commands(), static_cast<std::uint32_t>(kGraphicsStages.size()), kGraphicsStages.data(), shaders.data());
-    shaders_known_ = true;
+        stream_.commands(), static_cast<std::uint32_t>(kGraphicsStages.size()), kGraphicsStages.data(), handles.data());
+  }
+  shaders_known_ = true;
+  if (changed) {
+    bound_shaders_ = shaders;
     for (std::size_t stage = 0; stage < kGraphicsStages.size(); ++stage) {
-      if (shaders.at(stage) != VK_NULL_HANDLE) {
+      if (shaders.at(stage) != nullptr) {
         stream_.note_shader(program_.at(stage)->hash);
       }
     }
   }
+  return true;
 }
 
 bool Renderer::prepare_draw(std::uint32_t primitive) {
@@ -377,7 +396,7 @@ bool Renderer::prepare_draw(std::uint32_t primitive) {
   std::array<Bindings::Set, kStages> sets{};
   // Descriptor memory may move on while sets are written; then the first ones are written once more.
   for (int attempt = 0; attempt < 2; ++attempt) {
-    const VkDeviceAddress before = bindings_.descriptor_buffer();
+    const std::uint64_t before = bindings_.sets().memory();
     for (std::size_t stage = 0; stage < kGraphicsStages.size(); ++stage) {
       ShaderCode *code = program_.at(stage);
       if (code != nullptr) {
@@ -390,35 +409,33 @@ bool Renderer::prepare_draw(std::uint32_t primitive) {
       }
     }
     update_support(false);
-    if (before == bindings_.descriptor_buffer()) {
+    if (before == bindings_.sets().memory()) {
       break;
     }
   }
   pass_.enter();
   const VkCommandBuffer commands = stream_.commands();
   std::array<std::uint32_t, DescriptorLayout::kSets> numbers{};
-  std::array<VkDeviceSize, DescriptorLayout::kSets> offsets{};
+  std::array<std::uint64_t, DescriptorLayout::kSets> chosen{};
   std::size_t count = 0;
-  const bool rebind = bound_descriptors_ != bindings_.descriptor_buffer();
+  const bool rebind = bound_descriptors_ != bindings_.sets().memory();
   if (rebind) {
-    bound_descriptors_ = bindings_.descriptor_buffer();
-    const VkDescriptorBufferBindingInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_BUFFER_BINDING_INFO_EXT,
-                                                .pNext = nullptr,
-                                                .address = bound_descriptors_,
-                                                .usage = VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT |
-                                                         VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT};
-    vkCmdBindDescriptorBuffersEXT(commands, 1, &info);
+    bound_descriptors_ = bindings_.sets().memory();
+    bindings_.sets().bind_memory(commands);
     numbers.at(count) = 0;
-    offsets.at(count++) = support_set_;
+    chosen.at(count++) = support_set_;
   }
   for (std::size_t stage = 0; stage < kGraphicsStages.size(); ++stage) {
     if (sets.at(stage).variant != nullptr && (rebind || sets.at(stage).changed || !shaders_known_)) {
       numbers.at(count) = static_cast<std::uint32_t>(stage + 1);
-      offsets.at(count++) = sets.at(stage).offset;
+      chosen.at(count++) = sets.at(stage).set;
     }
   }
-  bind_sets(VK_PIPELINE_BIND_POINT_GRAPHICS, std::span(numbers).first(count), std::span(offsets).first(count));
-  bind_shaders(sets);
+  bind_sets(VK_PIPELINE_BIND_POINT_GRAPHICS, std::span(numbers).first(count), std::span(chosen).first(count));
+  if (!bind_shaders(sets, primitive)) {
+    ++counts_.skipped_draws;
+    return false;
+  }
   state_.apply(commands, targets, primitive);
   bind_vertex_buffers();
   const ShaderCode *fragment = program_[NVN_SHADER_STAGE_FRAGMENT];
@@ -578,13 +595,13 @@ void Renderer::dispatch(const Dispatch &command) {
   const Bindings::Set set = [&] {
     Bindings::Set result;
     for (int attempt = 0; attempt < 2; ++attempt) {
-      const VkDeviceAddress before = bindings_.descriptor_buffer();
+      const std::uint64_t before = bindings_.sets().memory();
       result = bindings_.prepare(NVN_SHADER_STAGE_COMPUTE, *code, {}, command.groups);
       if (result.variant == nullptr) {
         return result;
       }
       update_support(true);
-      if (before == bindings_.descriptor_buffer()) {
+      if (before == bindings_.sets().memory()) {
         break;
       }
     }
@@ -595,22 +612,26 @@ void Renderer::dispatch(const Dispatch &command) {
     return;
   }
   const VkCommandBuffer commands = stream_.commands();
-  if (bound_descriptors_ != bindings_.descriptor_buffer()) {
-    const VkDescriptorBufferBindingInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_BUFFER_BINDING_INFO_EXT,
-                                                .pNext = nullptr,
-                                                .address = bindings_.descriptor_buffer(),
-                                                .usage = VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT |
-                                                         VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT};
-    vkCmdBindDescriptorBuffersEXT(commands, 1, &info);
+  if (bound_descriptors_ != bindings_.sets().memory()) {
+    bindings_.sets().bind_memory(commands);
     // The next draw binds its sets again.
     bound_descriptors_ = 0;
   }
   constexpr std::array<std::uint32_t, 2> kNumbers = {0, 1};
-  const std::array<VkDeviceSize, 2> offsets = {support_set_, set.offset};
-  bind_sets(VK_PIPELINE_BIND_POINT_COMPUTE, kNumbers, offsets);
+  const std::array<std::uint64_t, 2> chosen = {support_set_, set.set};
+  bind_sets(VK_PIPELINE_BIND_POINT_COMPUTE, kNumbers, chosen);
   stream_.note_shader(code->hash);
-  constexpr VkShaderStageFlagBits kCompute = VK_SHADER_STAGE_COMPUTE_BIT;
-  vkCmdBindShadersEXT(commands, 1, &kCompute, &set.variant->handle);
+  if (pipelines_) {
+    VkPipeline pipeline = pipelines_->compute(*set.variant);
+    if (pipeline == VK_NULL_HANDLE) {
+      ++counts_.skipped_draws;
+      return;
+    }
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+  } else {
+    constexpr VkShaderStageFlagBits kCompute = VK_SHADER_STAGE_COMPUTE_BIT;
+    vkCmdBindShadersEXT(commands, 1, &kCompute, &set.variant->handle);
+  }
   stream_.mark(commands, "a dispatch", {code->hash});
   if (arguments) {
     vkCmdDispatchIndirect(commands, arguments->pool->buffer(), arguments->offset);

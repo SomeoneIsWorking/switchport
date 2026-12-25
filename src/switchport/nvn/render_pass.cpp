@@ -40,6 +40,7 @@ void RenderPass::set_targets(const SetRenderTargets &targets) {
     if (use.texture != nullptr) {
       add(use);
       shape_.formats.at(i) = format_of(use);
+      shape_.color_formats.at(i) = images_.held_format(shape_.formats.at(i)).vulkan;
     }
   }
   if (targets_.depth.texture != nullptr) {
@@ -47,6 +48,9 @@ void RenderPass::set_targets(const SetRenderTargets &targets) {
     const FormatInfo &format = format_info(targets_.depth.texture->shape.format);
     shape_.has_depth = format.is_depth;
     shape_.has_stencil = format.has_stencil;
+    const VkFormat held = images_.held_format(format_of(targets_.depth)).vulkan;
+    shape_.depth_format = format.is_depth ? held : VK_FORMAT_UNDEFINED;
+    shape_.stencil_format = format.has_stencil ? held : VK_FORMAT_UNDEFINED;
   }
   if (layers_ == 2048) {
     layers_ = 1;

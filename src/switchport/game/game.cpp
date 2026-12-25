@@ -92,7 +92,8 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
         return find_export(name);
       },
       window == nullptr ? nullptr : &window->surface(),
-      nvn::ShaderFiles{.dump_folder = options.shader_folder, .history = history(kShaderHistory)});
+      nvn::ShaderOptions{
+          .dump_folder = options.shader_folder, .history = history(kShaderHistory), .use = options.shader_use});
   for (const std::string &place : options.watches) {
     watch(place);
   }

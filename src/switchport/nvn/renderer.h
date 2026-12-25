@@ -4,12 +4,14 @@
 #include "switchport/nvn/draw_state.h"
 #include "switchport/nvn/frame_trace.h"
 #include "switchport/nvn/image_addresses.h"
+#include "switchport/nvn/pipelines.h"
 #include "switchport/nvn/render_pass.h"
 #include "switchport/nvn/texture_probe.h"
 #include "switchport/nvn/transfers.h"
 
 #include <atomic>
 #include <functional>
+#include <optional>
 
 namespace switchport::nvn {
 
@@ -73,6 +75,7 @@ public:
   }
 
 private:
+  static constexpr std::size_t kGraphicsStageCount = 5;
   void run(const CommandHeader &header, const std::uint8_t *data);
   template <typename Command> void transfer(const std::uint8_t *data);
   void bind(const BindProgram &command);
@@ -88,8 +91,10 @@ private:
   void probe_program(std::size_t first, std::size_t count);
   /// False when nothing can be drawn.
   bool prepare_draw(std::uint32_t primitive);
-  void bind_shaders(const std::array<Bindings::Set, kStages> &sets);
-  void bind_sets(VkPipelineBindPoint point, std::span<const std::uint32_t> sets, std::span<const VkDeviceSize> offsets);
+  /// False when the driver refused them.
+  bool bind_shaders(const std::array<Bindings::Set, kStages> &sets, std::uint32_t primitive);
+  void
+  bind_sets(VkPipelineBindPoint point, std::span<const std::uint32_t> numbers, std::span<const std::uint64_t> sets);
   void bind_vertex_buffers();
   bool bind_indices(std::uint64_t address, std::uint32_t type);
   bool draw_quads(const Draw &command);
@@ -114,13 +119,16 @@ private:
   std::array<ShaderCode *, kStages> program_{};
   /// By stage: what the next stage reads and this one never writes.
   std::array<VaryingMask, kStages> unwritten_{};
-  std::array<VkShaderEXT, kStages> bound_shaders_{};
+  /// Only where the device draws with them.
+  std::optional<Pipelines> pipelines_;
+  VkPipeline bound_pipeline_ = VK_NULL_HANDLE;
+  std::array<const ShaderVariant *, kGraphicsStageCount> bound_shaders_{};
   bool shaders_known_ = false;
   bool barrier_waiting_ = false;
   bool dispatched_ = false;
-  VkDeviceAddress bound_descriptors_ = 0;
+  std::uint64_t bound_descriptors_ = 0;
   std::uint64_t support_set_ = 0;
-  VkDeviceAddress support_buffer_ = 0;
+  BufferPlace support_buffer_{};
   std::array<float, 4> support_viewport_{};
   std::uint32_t since_flush_ = 0;
   const std::function<void()> *fence_ = nullptr;

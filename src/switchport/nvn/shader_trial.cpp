@@ -20,6 +20,7 @@
 #include <format>
 #include <iterator>
 #include <span>
+#include <stdexcept>
 #include <stop_token>
 #include <string_view>
 #include <thread>
@@ -89,6 +90,9 @@ private:
 class OpenedCard final : public TrialCard {
 public:
   explicit OpenedCard(std::span<const RecordedShader> shaders) : shaders_(shaders) {
+    if (device_.shader_use() != ShaderUse::Objects) {
+      throw std::runtime_error("its driver has no shader objects");
+    }
     make_shaders();
     make_images();
     write_descriptors();
@@ -98,7 +102,7 @@ public:
     device_.wait_idle();
     const VkDevice device = device_.handle();
     for (const auto &variant : made_) {
-      vkDestroyShaderEXT(device, variant->handle, nullptr);
+      store_.destroy(*variant);
     }
     for (const VkShaderEXT shader : {copy_, fill_, spill_, triangle_, color_}) {
       vkDestroyShaderEXT(device, shader, nullptr);
@@ -449,7 +453,7 @@ private:
       VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT | VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT;
 
   std::span<const RecordedShader> shaders_;
-  GpuDevice device_{kInstanceExtensions};
+  GpuDevice device_{kInstanceExtensions, ShaderUse::Objects};
   DescriptorLayout layout_{device_};
   ShaderStore store_{device_, layout_};
   std::vector<std::unique_ptr<ShaderVariant>> made_;
@@ -501,7 +505,7 @@ TrialResult try_shaders(std::size_t count,
 
 std::string find_cause_of_loss(const std::filesystem::path &shaders) {
   const std::vector<RecordedShader> recorded = read_shaders(shaders);
-  lucent::info("trial", "looking for what loses the graphics card, {} shaders to try", recorded.size());
+  lucent::info("trial", "looking for what loses the graphics card with shader objects, {} shaders to try", recorded.size());
   try {
     const TrialResult result = try_shaders(
         recorded.size(),

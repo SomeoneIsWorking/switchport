@@ -36,6 +36,18 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 - A port can draw on ASTC pictures it knows by content (`nvn/redrawn_pictures.h`). Their format is then always decoded, and
   `redraw()` uploads them again from the program's memory, so a change shows while the program runs.
 
+## Two ways to the driver
+
+`ShaderUse` says how shaders and what they read are handed over. `GpuDevice` opens the card for one of the two, and nothing of the other is switched on.
+
+| | Objects | Pipelines |
+|---|---|---|
+| Shaders | `VkShaderEXT`, compiled in the background as soon as they are known | modules; `Pipelines` compiles a pipeline at its first draw |
+| What they read | bytes in a buffer | sets from pools, `DescriptorSets` hides the difference |
+| Used for | every driver but NVIDIA's | NVIDIA's, which loses the card on Windows with the former; and drivers without shader objects |
+
+`ShaderOptions::use` overrides it. The validation layer sees what a shader reads only with pipelines, so that way is also for finding faults.
+
 ## Looking inside
 
 - `Driver::trace_frame` returns one frame as text: targets, draws with shaders, state, first vertex and uniform words,
@@ -47,9 +59,9 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 ## A lost graphics card
 
 - `GpuStream` reports a loss once: every batch not finished then, the shaders bound in each and what the driver knows (`nvn/device_fault.h`, VK_EXT_device_fault).
-- `CommandMarks`, through `GpuStream::mark`, goes in front of every command that has the card work. NVIDIA's driver says after a loss which it had reached.
   An address in that report is named by the memory pool it is in. `lost()` stays true, and later batches count as finished so that nobody
   waits for them.
+- `CommandMarks`, through `GpuStream::mark`, goes in front of every command that has the card work. NVIDIA's driver says after a loss which it had reached.
 - `Driver::stopped()` is true after a loss or an error in the renderer. The product then ends the program and tells the player.
 - `Driver::lose_card()` causes one for a test. The `batch` log channel names every batch with its shaders, to find a player's batch in a run here.
 - `ImageAddresses` knows where images are, to name an address in the report.
@@ -58,6 +70,8 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 
 ## Contracts
 
+- A shader that reads layers where the program bound a texture without them, or the reverse, gets a view of the kind it reads: the console takes either.
+  One of other dimensions, such as a flat texture for a volume, reads as nothing bound. Vulkan allows neither as it is.
 - The renderer, its images and its stream belong to the render thread. Creating pools, textures, samplers and programs
   is safe from any guest thread.
 - Commands run in submission order on one queue, so `nvnQueueWaitSync` has nothing to do.

@@ -1,13 +1,14 @@
 #pragma once
 
 #include "switchport/nvn/commands.h"
-#include "switchport/nvn/descriptor_layout.h"
+#include "switchport/nvn/descriptor_sets.h"
 #include "switchport/nvn/frame_trace.h"
 #include "switchport/nvn/images.h"
 #include "switchport/nvn/samplers.h"
 #include "switchport/nvn/shaders.h"
 
 #include <array>
+#include <memory>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
@@ -40,13 +41,13 @@ public:
     std::array<std::uint64_t, 32> separate_samplers{};
     bool dirty = true;
     const ShaderVariant *variant = nullptr;
-    std::uint64_t set_offset = 0;
+    std::uint64_t set = 0;
   };
 
   struct Set {
     const ShaderVariant *variant = nullptr;
-    /// Where the stage's set is in the bound descriptor buffer.
-    std::uint64_t offset = 0;
+    /// What `DescriptorSets` knows it by.
+    std::uint64_t set = 0;
     bool changed = false;
   };
   /// Picks the stage's translation and brings its descriptor set up to date. Images it reads are ready afterwards.
@@ -54,12 +55,11 @@ public:
               ShaderCode &code,
               const ShaderState &state,
               const std::array<std::uint32_t, 3> &groups = {});
-  /// The descriptor memory all sets returned since are in; it changes when the current piece is full.
-  [[nodiscard]] VkDeviceAddress descriptor_buffer() const {
-    return descriptor_buffer_;
+  [[nodiscard]] const DescriptorSets &sets() const {
+    return *sets_;
   }
-  /// Descriptors written with the set of a uniform buffer alone, for the translator's support buffer.
-  std::uint64_t write_support_set(VkDeviceAddress address, std::uint64_t size);
+  /// A set with a uniform buffer alone, for the translator's support buffer.
+  std::uint64_t write_support_set(const BufferPlace &buffer);
 
   [[nodiscard]] const std::array<NVNbufferRange, kVertexStreams> &vertex_buffers() const {
     return vertex_buffers_;
@@ -73,12 +73,11 @@ public:
 
 private:
   class Slots;
-  static constexpr std::size_t kLargestDescriptor = 128;
   struct CachedDescriptor {
     TextureDescriptor texture{};
     const SamplerInfo *sampler = nullptr;
     std::uint64_t image = 0;
-    std::array<std::uint8_t, kLargestDescriptor> bytes{};
+    PreparedTexture prepared;
   };
   struct HandleHash {
     std::size_t operator()(std::uint64_t handle) const {
@@ -86,52 +85,44 @@ private:
     }
   };
 
-  void describe(Stage &stage,
-                const ShaderVariant &variant,
-                ShaderCode &code,
-                std::uint8_t *set,
-                const std::array<std::uint32_t, 3> &groups);
+  void
+  describe(Stage &stage, const ShaderVariant &variant, ShaderCode &code, const std::array<std::uint32_t, 3> &groups);
   void describe_uniform(const Stage &stage,
                         const ShaderResource &resource,
                         ShaderCode &code,
-                        std::uint8_t *set,
                         const std::array<std::uint32_t, 3> &groups);
   void trace_constants(const ShaderCode &code);
   void trace_buffer(std::string_view kind, const ShaderResource &resource, VkDeviceAddress address, std::uint64_t size);
-  void describe_storage(const Stage &stage, const ShaderResource &resource, NVNshaderStage which, std::uint8_t *set);
-  void describe_texture(const Stage &stage, const ShaderResource &resource, std::uint8_t *set);
-  void describe_image(const Stage &stage, const ShaderResource &resource, std::uint8_t *set);
-  void write(std::uint8_t *set, std::uint32_t binding, const VkDescriptorGetInfoEXT &info) const;
-  void write_buffer(std::uint8_t *set,
-                    std::uint32_t binding,
-                    VkDeviceAddress address,
-                    std::uint64_t size,
-                    VkFormat format = VK_FORMAT_UNDEFINED) const;
+  void describe_storage(const Stage &stage, const ShaderResource &resource, NVNshaderStage which);
+  void describe_texture(const Stage &stage, const ShaderResource &resource);
+  void describe_image(const Stage &stage, const ShaderResource &resource);
+  void describe_texels(const ShaderResource &resource, const TextureDescriptor &texture);
   [[nodiscard]] std::uint32_t handle_word(const Stage &stage, std::uint32_t buffer, std::uint32_t offset) const;
   [[nodiscard]] std::uint64_t handle_of(const Stage &stage, const ShaderResource &resource) const;
   [[nodiscard]] Transient
   driver_constants(const Stage &stage, NVNshaderStage which, const std::array<std::uint32_t, 3> &groups);
   [[nodiscard]] Transient handle_table(const Stage &stage);
   /// The part of a range that is inside its memory pool.
-  [[nodiscard]] std::uint64_t clamp(VkDeviceAddress address, std::uint64_t size) const;
-  [[nodiscard]] Transient take_descriptors(std::uint32_t bytes);
+  [[nodiscard]] BufferPlace place(VkDeviceAddress address, std::uint64_t size) const;
+  void begin_set(DescriptorSets::Kind kind, std::uint32_t bytes);
 
   const GpuDevice &device_;
-  const DescriptorLayout &layout_;
   GpuStream &stream_;
   PoolStore &pools_;
   ImageStore &images_;
   ShaderStore &shaders_;
   FrameTrace &trace_;
+  std::unique_ptr<DescriptorSets> sets_;
   SamplerStore samplers_;
   /// Goes with a texture the program bound without one.
   VkSampler no_sampler_;
+  /// Of a texture with its sampler only the texture may be left out.
+  PreparedTexture nothing_;
   std::array<Stage, kStages> stages_{};
   std::array<NVNbufferRange, kVertexStreams> vertex_buffers_{};
   bool vertex_buffers_changed_ = true;
   const TextureDescriptor *texture_pool_ = nullptr;
   const SamplerDescriptor *sampler_pool_ = nullptr;
-  VkDeviceAddress descriptor_buffer_ = 0;
   std::uint64_t seen_generation_ = 0;
   std::unordered_map<std::uint64_t, CachedDescriptor, HandleHash> cache_;
 };

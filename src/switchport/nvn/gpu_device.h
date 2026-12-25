@@ -1,10 +1,13 @@
 #pragma once
 
+#include "switchport/nvn/shader_use.h"
+
 #include <volk.h>
 
 #include <vk_mem_alloc.h>
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -25,7 +28,8 @@ enum class SharedPages : std::uint8_t {
 /// The Vulkan device everything here draws with.
 class GpuDevice {
 public:
-  explicit GpuDevice(std::span<const char *const> instance_extensions);
+  /// Without a `wish` the driver decides how shaders are used.
+  explicit GpuDevice(std::span<const char *const> instance_extensions, std::optional<ShaderUse> wish = {});
   ~GpuDevice();
   GpuDevice(const GpuDevice &) = delete;
   GpuDevice &operator=(const GpuDevice &) = delete;
@@ -54,6 +58,9 @@ public:
   [[nodiscard]] const VkPhysicalDeviceDescriptorBufferPropertiesEXT &descriptor_sizes() const {
     return descriptor_;
   }
+  [[nodiscard]] ShaderUse shader_use() const {
+    return shader_use_;
+  }
   [[nodiscard]] SharedPages shared_pages() const {
     return shared_pages_;
   }
@@ -75,7 +82,7 @@ public:
 
 private:
   void create_instance(std::span<const char *const> extensions);
-  void pick_physical_device();
+  void pick_physical_device(std::optional<ShaderUse> wish);
   void create_device();
   void create_allocator();
 
@@ -88,6 +95,7 @@ private:
   VkPhysicalDeviceLimits limits_{};
   VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_{};
   std::uint32_t subgroup_size_ = 0;
+  ShaderUse shader_use_ = ShaderUse::Objects;
   SharedPages shared_pages_ = SharedPages::Placed;
   bool explains_faults_ = false;
   bool marks_commands_ = false;

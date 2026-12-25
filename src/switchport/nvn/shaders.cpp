@@ -82,22 +82,6 @@ enum HostFeature : std::uint32_t {
 
 constexpr std::int32_t kLocalMemory = 0x1000;
 
-VkShaderStageFlagBits vulkan_stage(NVNshaderStage stage) {
-  switch (stage) {
-  case NVN_SHADER_STAGE_FRAGMENT:
-    return VK_SHADER_STAGE_FRAGMENT_BIT;
-  case NVN_SHADER_STAGE_GEOMETRY:
-    return VK_SHADER_STAGE_GEOMETRY_BIT;
-  case NVN_SHADER_STAGE_TESS_CONTROL:
-    return VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
-  case NVN_SHADER_STAGE_TESS_EVALUATION:
-    return VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
-  case NVN_SHADER_STAGE_COMPUTE:
-    return VK_SHADER_STAGE_COMPUTE_BIT;
-  default:
-    return VK_SHADER_STAGE_VERTEX_BIT;
-  }
-}
 VkShaderStageFlags stages_after(NVNshaderStage stage) {
   switch (stage) {
   case NVN_SHADER_STAGE_VERTEX:
@@ -176,6 +160,23 @@ std::optional<std::uint32_t> slot_of(const ShaderResource &resource) {
 
 } // namespace
 
+VkShaderStageFlagBits vulkan_stage(NVNshaderStage stage) {
+  switch (stage) {
+  case NVN_SHADER_STAGE_FRAGMENT:
+    return VK_SHADER_STAGE_FRAGMENT_BIT;
+  case NVN_SHADER_STAGE_GEOMETRY:
+    return VK_SHADER_STAGE_GEOMETRY_BIT;
+  case NVN_SHADER_STAGE_TESS_CONTROL:
+    return VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
+  case NVN_SHADER_STAGE_TESS_EVALUATION:
+    return VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+  case NVN_SHADER_STAGE_COMPUTE:
+    return VK_SHADER_STAGE_COMPUTE_BIT;
+  default:
+    return VK_SHADER_STAGE_VERTEX_BIT;
+  }
+}
+
 std::uint16_t sampler_kind(NVNtextureTarget target) {
   switch (target) {
   case NVN_TEXTURE_TARGET_1D:
@@ -242,12 +243,12 @@ ShaderStore::ShaderStore(const GpuDevice &device, const DescriptorLayout &layout
 ShaderStore::~ShaderStore() {
   if (history_ != nullptr) {
     for (const auto &variant : history_->end()) {
-      vkDestroyShaderEXT(device_.handle(), variant->handle, nullptr);
+      destroy(*variant);
     }
   }
   for (const auto &[hash, code] : codes_) {
     for (const auto &variant : code->variants) {
-      vkDestroyShaderEXT(device_.handle(), variant->handle, nullptr);
+      destroy(*variant);
     }
   }
 }
@@ -303,16 +304,13 @@ const ProgramInfo *ShaderStore::add_program(const ProgramInfo &program) {
   return programs_.emplace_back(std::make_unique<ProgramInfo>(program)).get();
 }
 
-VkDeviceAddress ShaderStore::constants(ShaderCode &code) const {
-  if (code.constants.empty()) {
-    return 0;
-  }
-  if (!code.constants_buffer) {
+const GpuBuffer &ShaderStore::constants(ShaderCode &code) const {
+  if (!code.constants_buffer && !code.constants.empty()) {
     code.constants_buffer =
         GpuBuffer(device_, code.constants.size(), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, GpuBuffer::Access::Upload);
     std::memcpy(code.constants_buffer.mapped(), code.constants.data(), code.constants.size());
   }
-  return code.constants_buffer.address();
+  return code.constants_buffer;
 }
 
 const ShaderVariant *ShaderStore::find(ShaderCode &code, const ShaderState &state, const BoundSlots &slots) {
@@ -346,7 +344,7 @@ const ShaderVariant *ShaderStore::find(ShaderCode &code, const ShaderState &stat
       history_->add(code, *variant, SlotKinds(slots));
     }
   }
-  return variant->handle == VK_NULL_HANDLE ? nullptr : variant;
+  return variant->usable() ? variant : nullptr;
 }
 
 std::unique_ptr<ShaderVariant>
@@ -411,6 +409,7 @@ ShaderStore::translate(const ShaderCode &code, const ShaderState &state, const B
     }
     if (resource.kind == ResourceKind::Texture || resource.kind == ResourceKind::Image) {
       name_handles(resource, binding.handle, binding.handle_buffer);
+      resource.read_kind = static_cast<std::uint16_t>(binding.sampler_type & ~kSamplerShadow);
       resource.bound_slot = slot_of(resource);
       if (resource.bound_slot) {
         const bool image = resource.kind == ResourceKind::Image;
@@ -429,7 +428,7 @@ ShaderStore::translate(const ShaderCode &code, const ShaderState &state, const B
   }
   variant->output_map = static_cast<std::uint32_t>(result->fragment_output_map);
   write(code, {result->code, static_cast<std::size_t>(result->code_words)});
-  variant->handle = create(code, {result->code, static_cast<std::size_t>(result->code_words)});
+  create(*variant, code, {result->code, static_cast<std::size_t>(result->code_words)});
   lucent::debug("first",
                 "{} shader {} {:016x} {} {}",
                 cpu::system_tick(),
@@ -451,7 +450,16 @@ void ShaderStore::write(const ShaderCode &code, std::span<const std::uint32_t> w
       .write(reinterpret_cast<const char *>(words.data()), static_cast<std::streamsize>(words.size_bytes()));
 }
 
-VkShaderEXT ShaderStore::create(const ShaderCode &code, std::span<const std::uint32_t> words) const {
+void ShaderStore::destroy(const ShaderVariant &variant) const {
+  if (device_.shader_use() == ShaderUse::Pipelines) {
+    vkDestroyShaderModule(device_.handle(), variant.module, nullptr);
+  } else {
+    vkDestroyShaderEXT(device_.handle(), variant.handle, nullptr);
+  }
+}
+
+VkResult
+ShaderStore::create_object(ShaderVariant &variant, const ShaderCode &code, std::span<const std::uint32_t> words) const {
   const VkShaderCreateInfoEXT info{.sType = VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT,
                                    .pNext = nullptr,
                                    .flags = 0,
@@ -466,14 +474,24 @@ VkShaderEXT ShaderStore::create(const ShaderCode &code, std::span<const std::uin
                                    .pushConstantRangeCount = 0,
                                    .pPushConstantRanges = nullptr,
                                    .pSpecializationInfo = nullptr};
-  VkShaderEXT shader = VK_NULL_HANDLE;
-  const VkResult result = vkCreateShadersEXT(device_.handle(), 1, &info, nullptr, &shader);
+  return vkCreateShadersEXT(device_.handle(), 1, &info, nullptr, &variant.handle);
+}
+
+void ShaderStore::create(ShaderVariant &variant, const ShaderCode &code, std::span<const std::uint32_t> words) const {
+  const VkShaderModuleCreateInfo info{.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                      .pNext = nullptr,
+                                      .flags = 0,
+                                      .codeSize = words.size_bytes(),
+                                      .pCode = words.data()};
+  const VkResult result = device_.shader_use() == ShaderUse::Pipelines
+                              ? vkCreateShaderModule(device_.handle(), &info, nullptr, &variant.module)
+                              : create_object(variant, code, words);
   if (result != VK_SUCCESS) {
     lucent::error(
         "shader", "{:016x}: the graphics driver refused the shader ({})", code.hash, static_cast<int>(result));
-    return VK_NULL_HANDLE;
+    variant.handle = VK_NULL_HANDLE;
+    variant.module = VK_NULL_HANDLE;
   }
-  return shader;
 }
 
 } // namespace switchport::nvn

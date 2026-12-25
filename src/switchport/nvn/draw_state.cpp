@@ -77,6 +77,34 @@ VkBool32 flag(bool on) {
   return on ? VK_TRUE : VK_FALSE;
 }
 
+/// The translator's numbers for what a geometry shader is fed.
+std::uint8_t input_topology(std::uint32_t primitive) {
+  switch (primitive) {
+  case NVN_DRAW_PRIMITIVE_POINTS:
+    return 0;
+  case NVN_DRAW_PRIMITIVE_LINES:
+  case NVN_DRAW_PRIMITIVE_LINE_LOOP:
+  case NVN_DRAW_PRIMITIVE_LINE_STRIP:
+    return 1;
+  case NVN_DRAW_PRIMITIVE_LINES_ADJACENCY:
+  case NVN_DRAW_PRIMITIVE_LINE_STRIP_ADJACENCY:
+    return 2;
+  case NVN_DRAW_PRIMITIVE_TRIANGLES_ADJACENCY:
+  case NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP_ADJACENCY:
+    return 4;
+  default:
+    return 3;
+  }
+}
+
+template <typename Values, typename Command> void store(Values &values, const Command &command) {
+  for (std::uint32_t i = 0; i < command.count && command.first + i < values.size(); ++i) {
+    values.at(command.first + i) = trailing(command)[i];
+  }
+}
+
+} // namespace
+
 VkPrimitiveTopology topology(std::uint32_t primitive) {
   switch (primitive) {
   case NVN_DRAW_PRIMITIVE_POINTS:
@@ -106,34 +134,6 @@ VkPrimitiveTopology topology(std::uint32_t primitive) {
     return VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
   }
 }
-
-/// The translator's numbers for what a geometry shader is fed.
-std::uint8_t input_topology(std::uint32_t primitive) {
-  switch (primitive) {
-  case NVN_DRAW_PRIMITIVE_POINTS:
-    return 0;
-  case NVN_DRAW_PRIMITIVE_LINES:
-  case NVN_DRAW_PRIMITIVE_LINE_LOOP:
-  case NVN_DRAW_PRIMITIVE_LINE_STRIP:
-    return 1;
-  case NVN_DRAW_PRIMITIVE_LINES_ADJACENCY:
-  case NVN_DRAW_PRIMITIVE_LINE_STRIP_ADJACENCY:
-    return 2;
-  case NVN_DRAW_PRIMITIVE_TRIANGLES_ADJACENCY:
-  case NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP_ADJACENCY:
-    return 4;
-  default:
-    return 3;
-  }
-}
-
-template <typename Values, typename Command> void store(Values &values, const Command &command) {
-  for (std::uint32_t i = 0; i < command.count && command.first + i < values.size(); ++i) {
-    values.at(command.first + i) = trailing(command)[i];
-  }
-}
-
-} // namespace
 
 void DrawState::set_origin(NVNwindowOriginMode origin, NVNdepthMode depth) {
   if (origin != origin_ || depth != depth_mode_) {
