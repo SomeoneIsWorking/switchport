@@ -15,6 +15,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace switchport::nvn {
 
@@ -45,8 +46,15 @@ VKAPI_ATTR VkResult VKAPI_CALL wait_late(VkDevice /*device*/,
   return VK_SUCCESS;
 }
 
-std::string name_nothing(VkDeviceAddress /*address*/) {
-  return "in no memory pool";
+FaultNames name_nothing() {
+  return {.address =
+              [](VkDeviceAddress) {
+                return std::string("in no memory pool");
+              },
+          .written =
+              [] {
+                return std::vector<std::string>{};
+              }};
 }
 
 bool holds(bool result, const char *what) {
@@ -56,7 +64,7 @@ bool holds(bool result, const char *what) {
 
 bool lost_when_sending(const GpuDevice &device) {
   Timeline timeline;
-  GpuStream stream(device, timeline, name_nothing);
+  GpuStream stream(device, timeline, name_nothing());
   stream.submit();
   const bool answered = stream.wait(1, kLongEnough) && !stream.lost();
   stream.note_shader(0x1234);
@@ -77,7 +85,7 @@ bool lost_with_work_unfinished(const GpuDevice &device, const std::string &log_f
   const auto real_submit = vkQueueSubmit2;
   {
     Timeline timeline;
-    GpuStream stream(device, timeline, name_nothing);
+    GpuStream stream(device, timeline, name_nothing());
     stream.note_shader(0xAAAA);
     stream.submit();
     stream.note_shader(0xBBBB);
@@ -111,7 +119,7 @@ bool lost_while_waiting(const GpuDevice &device) {
   bool known = false;
   {
     Timeline timeline;
-    GpuStream stream(device, timeline, name_nothing);
+    GpuStream stream(device, timeline, name_nothing());
     stream.submit();
     stream.submit();
     known = stream.wait(2, kLongEnough) && stream.lost();

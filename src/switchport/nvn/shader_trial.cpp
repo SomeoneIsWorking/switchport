@@ -11,10 +11,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <iterator>
 #include <span>
+#include <stop_token>
+#include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -31,12 +36,35 @@ constexpr std::uint32_t kSourceBinding = 1;
 constexpr std::uint32_t kTargetBinding = 19;
 constexpr std::array<const char *, 1> kInstanceExtensions = {VK_KHR_SURFACE_EXTENSION_NAME};
 
-/// The card as the renderer opens it, with a small draw and a small dispatch.
+constexpr std::uint32_t kImageBinding = 35;
+constexpr VkExtent3D kVolume{.width = 1, .height = 1, .depth = 6};
+constexpr VkFormat kVolumeFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+constexpr std::size_t kMakers = 4;
+
+std::string_view name_of(TrialWork work) {
+  switch (work) {
+  case TrialWork::WriteBuffer:
+    return "a shader that writes a buffer";
+  case TrialWork::WriteImage:
+    return "a shader that writes an image";
+  default:
+    return "a draw";
+  }
+}
+
+/// An image with its memory and a view of all of it.
+struct TrialImage {
+  VkImage image = VK_NULL_HANDLE;
+  VmaAllocation memory = VK_NULL_HANDLE;
+  VkImageView view = VK_NULL_HANDLE;
+};
+
+/// The card as the renderer opens it, with small work of each kind.
 class OpenedCard final : public TrialCard {
 public:
   explicit OpenedCard(std::span<const RecordedShader> shaders) : shaders_(shaders) {
     make_shaders();
-    make_picture();
+    make_images();
     write_descriptors();
     make_commands();
   }
@@ -46,13 +74,15 @@ public:
     for (const auto &variant : made_) {
       vkDestroyShaderEXT(device, variant->handle, nullptr);
     }
-    for (const VkShaderEXT shader : {copy_, triangle_, color_}) {
+    for (const VkShaderEXT shader : {copy_, fill_, triangle_, color_}) {
       vkDestroyShaderEXT(device, shader, nullptr);
     }
     vkDestroyFence(device, fence_, nullptr);
     vkDestroyCommandPool(device, command_pool_, nullptr);
-    vkDestroyImageView(device, view_, nullptr);
-    vmaDestroyImage(device_.allocator(), picture_, picture_memory_);
+    for (const TrialImage &each : {picture_, volume_}) {
+      vkDestroyImageView(device, each.view, nullptr);
+      vmaDestroyImage(device_.allocator(), each.image, each.memory);
+    }
   }
   OpenedCard(const OpenedCard &) = delete;
   OpenedCard &operator=(const OpenedCard &) = delete;
@@ -62,9 +92,49 @@ public:
     made_.push_back(store_.translate(from.code, from.state, from.slots));
   }
 
-  bool works() override {
+  std::optional<TrialWork> lost_with() override {
+    for (const TrialWork work : {TrialWork::WriteBuffer, TrialWork::WriteImage, TrialWork::Draw}) {
+      if (!survives(work)) {
+        return work;
+      }
+    }
+    return std::nullopt;
+  }
+
+  std::optional<TrialWork> lost_while_making(std::size_t count) override {
+    std::atomic<std::size_t> next = 0;
+    std::atomic<std::size_t> making = kMakers;
+    std::array<std::vector<std::unique_ptr<ShaderVariant>>, kMakers> made;
+    std::optional<TrialWork> lost;
+    {
+      std::vector<std::jthread> makers;
+      makers.reserve(kMakers);
+      for (auto &mine : made) {
+        makers.emplace_back([&](const std::stop_token &stop) {
+          for (std::size_t shader = next++; shader < count && !stop.stop_requested(); shader = next++) {
+            const RecordedShader &from = shaders_[shader];
+            mine.push_back(store_.translate(from.code, from.state, from.slots));
+          }
+          --making;
+        });
+      }
+      while (!lost && making != 0) {
+        lost = lost_with();
+      }
+      for (std::jthread &maker : makers) {
+        maker.request_stop();
+      }
+    }
+    for (auto &each : made) {
+      std::ranges::move(each, std::back_inserter(made_));
+    }
+    return lost ? lost : lost_with();
+  }
+
+private:
+  bool survives(TrialWork kind) {
     const VkDevice device = device_.handle();
-    record();
+    record(kind);
     const VkCommandBufferSubmitInfo commands{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
                                              .pNext = nullptr,
                                              .commandBuffer = commands_,
@@ -83,7 +153,6 @@ public:
            vkResetFences(device, 1, &fence_) == VK_SUCCESS;
   }
 
-private:
   [[nodiscard]] VkShaderEXT
   make_shader(VkShaderStageFlagBits stage, VkShaderStageFlags next, std::span<const std::uint32_t> words) const {
     const VkShaderCreateInfoEXT info{.sType = VK_STRUCTURE_TYPE_SHADER_CREATE_INFO_EXT,
@@ -107,39 +176,61 @@ private:
 
   void make_shaders() {
     copy_ = make_shader(VK_SHADER_STAGE_COMPUTE_BIT, 0, trial_shaders::kCopy);
+    fill_ = make_shader(VK_SHADER_STAGE_COMPUTE_BIT, 0, trial_shaders::kFill);
     triangle_ = make_shader(VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, trial_shaders::kTriangle);
     color_ = make_shader(VK_SHADER_STAGE_FRAGMENT_BIT, 0, trial_shaders::kColor);
   }
 
-  void make_picture() {
+  /// With the flags and uses the renderer gives images that shaders write.
+  [[nodiscard]] TrialImage make_image(
+      VkImageType type, VkFormat format, VkExtent3D extent, VkImageCreateFlags flags, VkImageUsageFlags usage) const {
+    TrialImage made;
     const VkImageCreateInfo info{.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                  .pNext = nullptr,
-                                 .flags = 0,
-                                 .imageType = VK_IMAGE_TYPE_2D,
-                                 .format = kPictureFormat,
-                                 .extent = {.width = kPicture.width, .height = kPicture.height, .depth = 1},
+                                 .flags = flags,
+                                 .imageType = type,
+                                 .format = format,
+                                 .extent = extent,
                                  .mipLevels = 1,
                                  .arrayLayers = 1,
                                  .samples = VK_SAMPLE_COUNT_1_BIT,
                                  .tiling = VK_IMAGE_TILING_OPTIMAL,
-                                 .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                                 .usage = usage,
                                  .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
                                  .queueFamilyIndexCount = 0,
                                  .pQueueFamilyIndices = nullptr,
                                  .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
     VmaAllocationCreateInfo allocation{};
-    allocation.usage = VMA_MEMORY_USAGE_AUTO;
-    check(vmaCreateImage(device_.allocator(), &info, &allocation, &picture_, &picture_memory_, nullptr),
-          "create a picture for the trial");
+    allocation.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+    check(vmaCreateImage(device_.allocator(), &info, &allocation, &made.image, &made.memory, nullptr),
+          "create an image for the trial");
     const VkImageViewCreateInfo view{.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                                      .pNext = nullptr,
                                      .flags = 0,
-                                     .image = picture_,
-                                     .viewType = VK_IMAGE_VIEW_TYPE_2D,
-                                     .format = kPictureFormat,
+                                     .image = made.image,
+                                     .viewType =
+                                         type == VK_IMAGE_TYPE_3D ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D,
+                                     .format = format,
                                      .components = {},
                                      .subresourceRange = kWhole};
-    check(vkCreateImageView(device_.handle(), &view, nullptr, &view_), "create a view for the trial");
+    check(vkCreateImageView(device_.handle(), &view, nullptr, &made.view), "create a view for the trial");
+    return made;
+  }
+
+  void make_images() {
+    constexpr VkImageUsageFlags kCopied =
+        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    constexpr VkImageCreateFlags kFlags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
+    picture_ = make_image(VK_IMAGE_TYPE_2D,
+                          kPictureFormat,
+                          {.width = kPicture.width, .height = kPicture.height, .depth = 1},
+                          kFlags,
+                          kCopied | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    volume_ = make_image(VK_IMAGE_TYPE_3D,
+                         kVolumeFormat,
+                         kVolume,
+                         kFlags | VkImageCreateFlags{VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT},
+                         kCopied | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
   }
 
   void describe(std::uint32_t binding, const GpuBuffer &buffer) {
@@ -154,6 +245,10 @@ private:
                                 .data = {}};
     // The members of the union are pointers to the same structure.
     info.data.pUniformBuffer = &place;
+    write(binding, info);
+  }
+
+  void write(std::uint32_t binding, const VkDescriptorGetInfoEXT &info) {
     vkGetDescriptorEXT(
         device_.handle(), &info, layout_.descriptor_bytes(binding), descriptors_.mapped() + layout_.offset(binding));
   }
@@ -169,6 +264,14 @@ private:
     target_ = GpuBuffer(device_, sizeof(kOnes), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer::Access::Device);
     describe(kSourceBinding, source_);
     describe(kTargetBinding, target_);
+    const VkDescriptorImageInfo volume{
+        .sampler = VK_NULL_HANDLE, .imageView = volume_.view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorGetInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT,
+                                .pNext = nullptr,
+                                .type = DescriptorLayout::type(kImageBinding),
+                                .data = {}};
+    info.data.pStorageImage = &volume;
+    write(kImageBinding, info);
   }
 
   void make_commands() {
@@ -187,7 +290,7 @@ private:
     check(vkCreateFence(device_.handle(), &fence, nullptr, &fence_), "create a fence for the trial");
   }
 
-  void record() {
+  void record(TrialWork work) {
     const VkCommandBufferBeginInfo begin{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                          .pNext = nullptr,
                                          .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
@@ -198,8 +301,19 @@ private:
                                                        .address = descriptors_.address(),
                                                        .usage = kDescriptorUsage};
     vkCmdBindDescriptorBuffersEXT(commands_, 1, &descriptors);
-    dispatch();
-    draw();
+    switch (work) {
+    case TrialWork::WriteBuffer:
+      dispatch(copy_);
+      break;
+    case TrialWork::WriteImage:
+      make_writable(volume_.image);
+      dispatch(fill_);
+      break;
+    case TrialWork::Draw:
+      make_writable(picture_.image);
+      draw();
+      break;
+    }
     check(vkEndCommandBuffer(commands_), "end the trial's commands");
   }
 
@@ -209,25 +323,25 @@ private:
     vkCmdSetDescriptorBufferOffsetsEXT(commands_, point, layout_.pipeline(), set, 1, &kBuffer, &kOffset);
   }
 
-  void dispatch() {
+  void dispatch(VkShaderEXT shader) {
     constexpr VkShaderStageFlagBits kStage = VK_SHADER_STAGE_COMPUTE_BIT;
     bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, 1);
-    vkCmdBindShadersEXT(commands_, 1, &kStage, &copy_);
+    vkCmdBindShadersEXT(commands_, 1, &kStage, &shader);
     vkCmdDispatch(commands_, 1, 1, 1);
   }
 
-  void draw() {
+  void make_writable(VkImage image) {
     const VkImageMemoryBarrier2 ready{.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
                                       .pNext = nullptr,
-                                      .srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                      .srcAccessMask = 0,
-                                      .dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                      .dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                                      .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                      .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+                                      .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                      .dstAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
                                       .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
                                       .newLayout = VK_IMAGE_LAYOUT_GENERAL,
                                       .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                                       .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                      .image = picture_,
+                                      .image = image,
                                       .subresourceRange = kWhole};
     const VkDependencyInfo before{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
                                   .pNext = nullptr,
@@ -239,9 +353,12 @@ private:
                                   .imageMemoryBarrierCount = 1,
                                   .pImageMemoryBarriers = &ready};
     vkCmdPipelineBarrier2(commands_, &before);
+  }
+
+  void draw() {
     const VkRenderingAttachmentInfo color{.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
                                           .pNext = nullptr,
-                                          .imageView = view_,
+                                          .imageView = picture_.view,
                                           .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
                                           .resolveMode = VK_RESOLVE_MODE_NONE,
                                           .resolveImageView = VK_NULL_HANDLE,
@@ -288,7 +405,7 @@ private:
                                                   .baseMipLevel = 0,
                                                   .levelCount = 1,
                                                   .baseArrayLayer = 0,
-                                                  .layerCount = 1};
+                                                  .layerCount = VK_REMAINING_ARRAY_LAYERS};
   static constexpr VkBufferUsageFlags kDescriptorUsage =
       VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT | VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT;
 
@@ -298,11 +415,11 @@ private:
   ShaderStore store_{device_, layout_};
   std::vector<std::unique_ptr<ShaderVariant>> made_;
   VkShaderEXT copy_ = VK_NULL_HANDLE;
+  VkShaderEXT fill_ = VK_NULL_HANDLE;
   VkShaderEXT triangle_ = VK_NULL_HANDLE;
   VkShaderEXT color_ = VK_NULL_HANDLE;
-  VkImage picture_ = VK_NULL_HANDLE;
-  VmaAllocation picture_memory_ = VK_NULL_HANDLE;
-  VkImageView view_ = VK_NULL_HANDLE;
+  TrialImage picture_;
+  TrialImage volume_;
   GpuBuffer descriptors_;
   GpuBuffer source_;
   GpuBuffer target_;
@@ -320,11 +437,11 @@ TrialResult try_shaders(std::size_t count,
   const auto end = std::chrono::steady_clock::now() + limit;
   {
     const std::unique_ptr<TrialCard> card = open_card();
-    result.works_without = card->works();
-    while (result.works_without && !result.harmful && result.made < count && std::chrono::steady_clock::now() < end) {
+    result.lost_without = card->lost_with();
+    while (!result.lost_without && !result.harmful && result.made < count && std::chrono::steady_clock::now() < end) {
       const std::size_t shader = result.made++;
       card->make(shader);
-      if (!card->works()) {
+      if (card->lost_with()) {
         result.harmful = shader;
       }
     }
@@ -332,7 +449,9 @@ TrialResult try_shaders(std::size_t count,
   if (result.harmful) {
     const std::unique_ptr<TrialCard> card = open_card();
     card->make(*result.harmful);
-    result.alone = !card->works();
+    result.alone = card->lost_with().has_value();
+  } else if (!result.lost_without && result.made == count) {
+    result.lost_while_making = open_card()->lost_while_making(count);
   }
   return result;
 }
@@ -347,8 +466,9 @@ void report_harmful_shader(const std::filesystem::path &shaders) {
           return std::make_unique<OpenedCard>(recorded);
         },
         kLongestTrial);
-    if (!result.works_without) {
-      lucent::error("trial", "the graphics card is lost without any shader of the game");
+    if (result.lost_without) {
+      lucent::error(
+          "trial", "{} loses the graphics card without any of the game's shaders", name_of(*result.lost_without));
     } else if (result.harmful) {
       const ShaderCode &code = recorded.at(*result.harmful).code;
       lucent::error("trial",
@@ -358,8 +478,12 @@ void report_harmful_shader(const std::filesystem::path &shaders) {
                     code.code.size(),
                     result.made,
                     result.alone ? "also alone" : "but not alone");
+    } else if (result.lost_while_making) {
+      lucent::error("trial",
+                    "{} loses the graphics card while other threads make shaders, but no shader does by being there",
+                    name_of(*result.lost_while_making));
     } else {
-      lucent::info("trial", "no shader loses the graphics card by being made, {} tried", result.made);
+      lucent::info("trial", "no shader loses the graphics card by being there or being made, {} tried", result.made);
     }
   } catch (const std::exception &error) {
     lucent::error("trial", "the graphics card cannot be tried: {}", error.what());

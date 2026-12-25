@@ -120,8 +120,10 @@ std::size_t ImageStore::TextureKeyHash::operator()(const TextureKey &key) const 
 ImageStore::ImageStore(const GpuDevice &device,
                        GpuStream &stream,
                        PoolStore &pools,
+                       ImageAddresses &addresses,
                        std::function<void()> leave_rendering)
-    : device_(device), stream_(stream), pools_(pools), leave_rendering_(std::move(leave_rendering)) {}
+    : device_(device), stream_(stream), pools_(pools), addresses_(addresses),
+      leave_rendering_(std::move(leave_rendering)) {}
 
 ImageStore::~ImageStore() {
   for (const auto &[storage, image] : images_) {
@@ -268,6 +270,7 @@ Image &ImageStore::create(TextureInfo &texture, bool as_storage) {
   VmaAllocationInfo placed{};
   check(vmaCreateImage(device_.allocator(), &info, &allocation, &image.handle, &image.allocation, &placed),
         "create a texture");
+  addresses_.add(image.handle, image.allocation, as_storage, image.extent);
   image.memory_bytes = placed.size;
   image_bytes_ += placed.size;
 
@@ -353,6 +356,7 @@ void ImageStore::destroy(Image &image) {
   for (const auto &[key, view] : image.views) {
     vkDestroyImageView(device_.handle(), view, nullptr);
   }
+  addresses_.remove(image.handle);
   vmaDestroyImage(device_.allocator(), image.handle, image.allocation);
   image_bytes_ -= image.memory_bytes;
 }

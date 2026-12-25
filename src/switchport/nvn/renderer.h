@@ -3,6 +3,7 @@
 #include "switchport/nvn/bindings.h"
 #include "switchport/nvn/draw_state.h"
 #include "switchport/nvn/frame_trace.h"
+#include "switchport/nvn/image_addresses.h"
 #include "switchport/nvn/render_pass.h"
 #include "switchport/nvn/texture_probe.h"
 #include "switchport/nvn/transfers.h"
@@ -99,6 +100,7 @@ private:
   FrameTrace trace_;
   DescriptorLayout layout_;
   PoolStore pools_;
+  ImageAddresses image_addresses_;
   GpuStream stream_;
   RenderPass pass_;
   ImageStore images_;

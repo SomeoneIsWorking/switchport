@@ -45,17 +45,24 @@ std::uint32_t distance(std::uint32_t stride, std::size_t packed) {
 } // namespace
 
 Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
-    : device_(device), layout_(device), pools_(device),
+    : device_(device), layout_(device), pools_(device), image_addresses_(device),
       stream_(device,
               timeline,
-              [this](VkDeviceAddress address) {
-                const auto place = pools_.find(address);
-                return place ? std::format("{:#x} into a memory pool of {:#x} bytes", place->offset, place->pool->size)
-                             : std::string("in no memory pool");
-              }),
+              {.address =
+                   [this](VkDeviceAddress address) {
+                     if (const auto place = pools_.find(address)) {
+                       return std::format("{:#x} into a memory pool of {:#x} bytes", place->offset, place->pool->size);
+                     }
+                     return image_addresses_.name(address).value_or("in no memory pool or image");
+                   },
+               .written =
+                   [this] {
+                     return image_addresses_.describe_written();
+                   }}),
       pass_(stream_, images_), images_(device,
                                        stream_,
                                        pools_,
+                                       image_addresses_,
                                        [this] {
                                          pass_.leave();
                                        }),

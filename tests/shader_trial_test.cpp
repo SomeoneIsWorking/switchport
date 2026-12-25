@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <utility>
 
@@ -24,6 +25,8 @@ using Rule = std::function<bool(const Shaders &)>;
 
 struct Counts {
   int losses = 0;
+  int made_at_once = 0;
+  bool lost_at_once = false;
 };
 
 class RuledCard final : public TrialCard {
@@ -32,10 +35,16 @@ public:
   void make(std::size_t shader) override {
     made_.insert(shader);
   }
-  bool works() override {
-    const bool works = rule_(made_);
-    counts_.losses += works ? 0 : 1;
-    return works;
+  std::optional<TrialWork> lost_with() override {
+    if (rule_(made_)) {
+      return std::nullopt;
+    }
+    ++counts_.losses;
+    return TrialWork::Draw;
+  }
+  std::optional<TrialWork> lost_while_making(std::size_t count) override {
+    ++counts_.made_at_once;
+    return count == kShaders && counts_.lost_at_once ? std::optional(TrialWork::WriteImage) : std::nullopt;
   }
 
 private:
@@ -65,7 +74,7 @@ bool run_all() {
         return !made.contains(17);
       },
       counts);
-  bool all = holds(one.works_without && one.harmful == 17 && one.alone && counts.losses == 2, "one shader is found");
+  bool all = holds(!one.lost_without && one.harmful == 17 && one.alone && counts.losses == 2, "one shader is found");
   counts = {};
   const TrialResult pair = try_on(
       [](const Shaders &made) {
@@ -73,18 +82,31 @@ bool run_all() {
       },
       counts);
   all = holds(pair.harmful == 20 && !pair.alone && counts.losses == 1, "a shader that needs another is found") && all;
+  counts = {};
   const TrialResult none = try_on(
       [](const Shaders &) {
         return true;
       },
       counts);
-  all = holds(none.works_without && !none.harmful && none.made == kShaders, "harmless shaders are all tried") && all;
+  all = holds(!none.lost_without && !none.harmful && none.made == kShaders && !none.lost_while_making &&
+                  counts.made_at_once == 1,
+              "harmless shaders are all tried") &&
+        all;
+  counts = {.lost_at_once = true};
+  const TrialResult making = try_on(
+      [](const Shaders &) {
+        return true;
+      },
+      counts);
+  all = holds(!making.harmful && making.lost_while_making == TrialWork::WriteImage,
+              "a loss while shaders are made is found") &&
+        all;
   const TrialResult broken = try_on(
       [](const Shaders &) {
         return false;
       },
       counts);
-  all = holds(!broken.works_without && broken.made == 0, "a card that is lost without shaders is told apart") && all;
+  all = holds(broken.lost_without && broken.made == 0, "a card that is lost without shaders is told apart") && all;
   const TrialResult late = try_on(
       [](const Shaders &) {
         return true;

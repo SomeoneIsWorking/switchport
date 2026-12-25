@@ -1,6 +1,8 @@
 #include "switchport/nvn/device_fault.h"
 
+#include <algorithm>
 #include <format>
+#include <iterator>
 #include <string_view>
 
 namespace switchport::nvn {
@@ -28,7 +30,7 @@ std::string_view name_of(VkDeviceFaultAddressTypeEXT type) {
 
 } // namespace
 
-std::vector<std::string> explain_fault(const GpuDevice &device, const NameAddress &name) {
+std::vector<std::string> explain_fault(const GpuDevice &device, const FaultNames &names) {
   if (!device.explains_faults()) {
     return {"the graphics driver cannot say why"};
   }
@@ -58,12 +60,13 @@ std::vector<std::string> explain_fault(const GpuDevice &device, const NameAddres
                                 name_of(each.addressType),
                                 each.reportedAddress,
                                 each.addressPrecision,
-                                name(each.reportedAddress)));
+                                names.address(each.reportedAddress)));
   }
   for (const VkDeviceFaultVendorInfoEXT &each : notes) {
     lines.push_back(
         std::format("{}: code {:#x}, data {:#x}", each.description, each.vendorFaultCode, each.vendorFaultData));
   }
+  std::ranges::move(names.written(), std::back_inserter(lines));
   return lines;
 }
 

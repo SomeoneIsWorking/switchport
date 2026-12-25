@@ -2,6 +2,7 @@
 
 #include "switchport/nvn/astc_decoder.h"
 #include "switchport/nvn/gpu_stream.h"
+#include "switchport/nvn/image_addresses.h"
 #include "switchport/nvn/pools.h"
 #include "switchport/nvn/redrawn_pictures.h"
 #include "switchport/nvn/texture_layout.h"
@@ -107,7 +108,11 @@ struct ResolvedView {
 class ImageStore {
 public:
   /// `leave_rendering` is called before commands that a render pass may not contain.
-  ImageStore(const GpuDevice &device, GpuStream &stream, PoolStore &pools, std::function<void()> leave_rendering);
+  ImageStore(const GpuDevice &device,
+             GpuStream &stream,
+             PoolStore &pools,
+             ImageAddresses &addresses,
+             std::function<void()> leave_rendering);
   ~ImageStore();
   ImageStore(const ImageStore &) = delete;
   ImageStore &operator=(const ImageStore &) = delete;
@@ -189,6 +194,7 @@ private:
   const GpuDevice &device_;
   GpuStream &stream_;
   PoolStore &pools_;
+  ImageAddresses &addresses_;
   std::function<void()> leave_rendering_;
   AstcDecoder astc_;
   RedrawnPictures redrawn_;

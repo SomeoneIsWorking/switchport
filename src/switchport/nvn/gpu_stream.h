@@ -58,7 +58,7 @@ struct PresentSync {
 /// one thread except the questions about finished tickets.
 class GpuStream {
 public:
-  GpuStream(const GpuDevice &device, Timeline &timeline, NameAddress name_address);
+  GpuStream(const GpuDevice &device, Timeline &timeline, FaultNames names);
   ~GpuStream();
   GpuStream(const GpuStream &) = delete;
   GpuStream &operator=(const GpuStream &) = delete;
@@ -142,7 +142,7 @@ private:
   void report_loss(const Batch *refused);
 
   const GpuDevice &device_;
-  NameAddress name_address_;
+  FaultNames names_;
   Timeline &log_;
   TransientArena transient_;
   TransientArena descriptors_;
