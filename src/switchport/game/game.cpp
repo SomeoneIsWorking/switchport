@@ -36,17 +36,18 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
     throw std::runtime_error("the packages have no program metadata");
   }
   const loader::ProgramMetadata metadata = loader::parse_metadata(*metadata_file);
-  system_ = std::make_unique<services::System>(services::SystemOptions{.program_id = packages_.program_id(),
-                                                                       .version = read_version(packages_),
-                                                                       .language = options.language,
-                                                                       .user_name = options.user_name,
-                                                                       .save_folder = options.save_folder,
-                                                                       .allowed_services = metadata.services,
-                                                                       .audible = !options.hidden,
-                                                                       .display_width = options.display_width,
-                                                                       .display_height = options.display_height},
-                                               packages_,
-                                               controllers);
+  system_ = std::make_unique<services::System>(
+      services::SystemOptions{.program_id = packages_.program_id(),
+                              .version = read_version(packages_),
+                              .language = options.language,
+                              .user_name = options.user_name,
+                              .save_folder = options.save_folder,
+                              .allowed_services = metadata.services,
+                              .sound = {.audible = !options.hidden, .record_folder = options.sound_folder},
+                              .display_width = options.display_width,
+                              .display_height = options.display_height},
+      packages_,
+      controllers);
   const auto history = [&](std::string_view name) {
     return options.history_folder.empty()
                ? history::Files{}

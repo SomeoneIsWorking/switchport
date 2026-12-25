@@ -108,9 +108,9 @@ private:
   std::size_t all_;
 };
 
-Renderer::Renderer(const RendererParameters &parameters, bool audible, std::function<void()> frame_done)
+Renderer::Renderer(const RendererParameters &parameters, const OutputOptions &output, std::function<void()> frame_done)
     : parameters_(parameters), revision_((parameters.revision >> 24) - '0'), frame_done_(std::move(frame_done)),
-      output_(parameters.sample_rate, kStereo, audible), resources_(parameters.voices), voices_(parameters.voices),
+      output_(parameters.sample_rate, kStereo, output), resources_(parameters.voices), voices_(parameters.voices),
       mixes_(parameters.submixes + 1), sinks_(parameters.sinks), samples_(parameters.sample_count),
       finished_(std::size_t{parameters.sample_count} * kStereo), thread_([this] {
         run();

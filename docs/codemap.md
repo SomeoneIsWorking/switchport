@@ -7,7 +7,7 @@ Dependencies point down this list: a module uses only those below it.
 | `src/switchport/game` | One game put together: packages, modules, system | `game/game.h` |
 | `src/switchport/services` | The system services a game talks to; `sound` is audren:u and audout:u, `opus` is hwopus, `internet` the socket and account-network services, `guest_log` the game's own log lines | `services/system.h` |
 | `src/switchport/nvn` | NVN on Vulkan: objects, command recording, translation of state and shaders, presentation | `nvn/driver.h`, [nvn.md](nvn.md) |
-| `src/switchport/audio` | Mixing what the audio services play, and the output device | `audio/output.h` |
+| `src/switchport/audio` | Mixing what the audio services play, the output device, and recording what goes there | `audio/output.h` |
 | `src/switchport/input` | Host controllers and keyboard as console controllers | `input/controllers.h`; for tests `input/virtual_pad.h` |
 | `src/switchport/host` | The window, its events and the surface pictures appear on | `host/window.h` |
 | `src/switchport/ipc` | The message format between guest and services | `ipc/service.h` |
@@ -22,4 +22,5 @@ Dependencies point down this list: a module uses only those below it.
 | `managed/packagetool` | Maintainer tool: look inside packages | `--help` |
 | `tools/replay_translation.cpp` | Maintainer tool: a recorded run's translation without the game | `--help` |
 | `tests` | Tests of single parts with made-up data: the target `switchport_tests`, then `ctest` or the program itself | |
+| `tools/check_sound.py` | Maintainer tool: silence, gaps and clipping in a recorded run | `--help` |
 | `tools/merge_history.cpp` | Maintainer tool: the lists a port brings, from the history folders of runs | `--help` |

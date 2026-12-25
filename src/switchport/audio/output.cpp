@@ -11,9 +11,12 @@ void Output::CloseStream::operator()(SDL_AudioStream *stream) const {
   SDL_DestroyAudioStream(stream);
 }
 
-Output::Output(std::uint32_t sample_rate, std::uint32_t channels, bool audible)
+Output::Output(std::uint32_t sample_rate, std::uint32_t channels, const OutputOptions &options)
     : sample_rate_(sample_rate), channels_(channels) {
-  if (!audible) {
+  if (!options.record_folder.empty()) {
+    recording_.emplace(options.record_folder, sample_rate, channels);
+  }
+  if (!options.audible) {
     return;
   }
   const SDL_AudioSpec format{
@@ -30,7 +33,7 @@ Output::Output(std::uint32_t sample_rate, std::uint32_t channels, bool audible)
 
 bool Output::wants_more() const {
   if (stream_ == nullptr) {
-    return silent_until_ < Clock::now() + kQueued;
+    return played_until_ < Clock::now() + kQueued;
   }
   const std::int64_t bytes =
       std::int64_t{sample_rate_} * channels_ * static_cast<std::int64_t>(sizeof(std::int16_t)) * kQueued.count() / 1000;
@@ -40,11 +43,21 @@ bool Output::wants_more() const {
 void Output::push(std::span<const std::int16_t> samples) {
   if (stream_ != nullptr) {
     SDL_PutAudioStreamData(stream_.get(), samples.data(), static_cast<int>(samples.size_bytes()));
-    return;
+  }
+  const Clock::time_point now = Clock::now();
+  const std::chrono::duration<double> late = now - played_until_;
+  if (late.count() > 0) {
+    lucent::debug("audio", "the program's sound comes {:.1f} ms late", late.count() * 1000);
+    if (recording_) {
+      recording_->add_silence(static_cast<std::uint64_t>(late.count() * sample_rate_));
+    }
+  }
+  if (recording_) {
+    recording_->add(samples);
   }
   const std::chrono::nanoseconds length{std::int64_t{1'000'000'000} *
                                         static_cast<std::int64_t>(samples.size() / channels_) / sample_rate_};
-  silent_until_ = std::max(silent_until_, Clock::now()) + length;
+  played_until_ = std::max(played_until_, now) + length;
 }
 
 } // namespace switchport::audio

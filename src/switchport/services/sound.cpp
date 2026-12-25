@@ -30,8 +30,10 @@ constexpr DeviceName kDefaultOutput{{'D', 'e', 'v', 'i', 'c', 'e', 'O', 'u', 't'
 
 class AudioRenderer final : public ipc::Service {
 public:
-  AudioRenderer(const audio::RendererParameters &parameters, bool audible, kernel::Scheduler &scheduler)
-      : Service("IAudioRenderer"), renderer_(parameters, audible, [&scheduler, frame_done = frame_done_] {
+  AudioRenderer(const audio::RendererParameters &parameters,
+                const audio::OutputOptions &output,
+                kernel::Scheduler &scheduler)
+      : Service("IAudioRenderer"), renderer_(parameters, output, [&scheduler, frame_done = frame_done_] {
           scheduler.signal(*frame_done);
         }) {
     answer(0, "GetSampleRate", parameters.sample_rate);
@@ -106,10 +108,10 @@ public:
 
 class AudioRendererManager final : public ipc::Service {
 public:
-  explicit AudioRendererManager(bool audible) : Service("audren:u") {
-    on(0, "OpenAudioRenderer", [audible](ipc::Request &request) {
+  explicit AudioRendererManager(const audio::OutputOptions &output) : Service("audren:u") {
+    on(0, "OpenAudioRenderer", [output](ipc::Request &request) {
       const auto parameters = request.in<audio::RendererParameters>();
-      request.move_object(std::make_shared<AudioRenderer>(parameters, audible, request.process.scheduler()));
+      request.move_object(std::make_shared<AudioRenderer>(parameters, output, request.process.scheduler()));
       return kSuccess;
     });
     answer(1, "GetWorkBufferSize", kWorkBufferBytes);
@@ -124,8 +126,8 @@ public:
 /// Plays the buffers a program hands over, one after another, and gives them back.
 class AudioOut final : public ipc::Service {
 public:
-  AudioOut(std::uint32_t channels, bool audible, kernel::Scheduler &scheduler)
-      : Service("IAudioOut"), scheduler_(scheduler), output_(kSampleRate, channels, audible), channels_(channels),
+  AudioOut(std::uint32_t channels, const audio::OutputOptions &output, kernel::Scheduler &scheduler)
+      : Service("IAudioOut"), scheduler_(scheduler), output_(kSampleRate, channels, output), channels_(channels),
         meter_(kSampleRate, channels), thread_([this] {
           run();
         }) {
@@ -274,13 +276,13 @@ private:
 
 class AudioOutManager final : public ipc::Service {
 public:
-  explicit AudioOutManager(bool audible) : Service("audout:u") {
+  explicit AudioOutManager(const audio::OutputOptions &output) : Service("audout:u") {
     const auto list = [](ipc::Request &request) {
       request.write_output(0, kDefaultOutput);
       request.out(1U);
       return kSuccess;
     };
-    const auto open_output = [audible](ipc::Request &request) {
+    const auto open_output = [output](ipc::Request &request) {
       enum Format : std::uint32_t { kPcm16 = 2 };
       enum State : std::uint32_t { kStopped = 1 };
       (void)request.in<std::uint32_t>();
@@ -291,7 +293,7 @@ public:
       request.out(channels);
       request.out(kPcm16);
       request.out(kStopped);
-      request.move_object(std::make_shared<AudioOut>(channels, audible, request.process.scheduler()));
+      request.move_object(std::make_shared<AudioOut>(channels, output, request.process.scheduler()));
       return kSuccess;
     };
     on(0, "ListAudioOuts", list);
@@ -303,11 +305,11 @@ public:
 
 } // namespace
 
-std::shared_ptr<ipc::Service> create_audio_renderers(bool audible) {
-  return std::make_shared<AudioRendererManager>(audible);
+std::shared_ptr<ipc::Service> create_audio_renderers(const audio::OutputOptions &output) {
+  return std::make_shared<AudioRendererManager>(output);
 }
-std::shared_ptr<ipc::Service> create_audio_outputs(bool audible) {
-  return std::make_shared<AudioOutManager>(audible);
+std::shared_ptr<ipc::Service> create_audio_outputs(const audio::OutputOptions &output) {
+  return std::make_shared<AudioOutManager>(output);
 }
 
 } // namespace switchport::services

@@ -40,7 +40,7 @@ static_assert(sizeof(RendererParameters) == 0x34);
 class Renderer {
 public:
   /// `frame_done` is called from the renderer's thread after each frame while it runs.
-  Renderer(const RendererParameters &parameters, bool audible, std::function<void()> frame_done);
+  Renderer(const RendererParameters &parameters, const OutputOptions &output, std::function<void()> frame_done);
   ~Renderer();
   Renderer(const Renderer &) = delete;
   Renderer &operator=(const Renderer &) = delete;

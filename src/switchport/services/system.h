@@ -1,5 +1,6 @@
 #pragma once
 
+#include "switchport/audio/output.h"
 #include "switchport/input/controller_state.h"
 #include "switchport/ipc/session.h"
 #include "switchport/kernel/process.h"
@@ -33,8 +34,7 @@ struct SystemOptions {
   std::filesystem::path save_folder;
   /// The services the program may use, as its metadata names them.
   std::vector<std::string> allowed_services;
-  /// False keeps the run silent.
-  bool audible = true;
+  audio::OutputOptions sound;
   std::uint32_t display_width = 1920;
   std::uint32_t display_height = 1080;
 };

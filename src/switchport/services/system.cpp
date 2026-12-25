@@ -75,10 +75,10 @@ System::System(SystemOptions options, const loader::GamePackages &packages, inpu
     return create_add_ons(options_.program_id, packages.add_ons());
   });
   provide("audout:u", [this] {
-    return create_audio_outputs(options_.audible);
+    return create_audio_outputs(options_.sound);
   });
   provide("audren:u", [this] {
-    return create_audio_renderers(options_.audible);
+    return create_audio_renderers(options_.sound);
   });
   provide("fsp-srv", [this, saves, &packages] {
     return create_file_systems(options_.program_id, packages, saves);

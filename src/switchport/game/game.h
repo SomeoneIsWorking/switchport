@@ -27,6 +27,8 @@ struct GameOptions {
   std::vector<std::string> watches;
   /// For maintainers: where every shader is written as SPIR-V; empty for nowhere.
   std::filesystem::path shader_folder;
+  /// For maintainers: where the game's sound is recorded, hidden runs included; empty for nowhere.
+  std::filesystem::path sound_folder;
   /// Where what this run needed is written down to prepare the next one; empty for nowhere.
   std::filesystem::path history_folder;
   /// The same from other players' runs, as it comes with the port; empty for none.
