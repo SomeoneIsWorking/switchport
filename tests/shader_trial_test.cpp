@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 
 namespace switchport::nvn {
@@ -122,7 +123,7 @@ bool run_all() {
 
 int main(int count, char **arguments) {
   if (count > 1) {
-    switchport::nvn::report_harmful_shader(arguments[1]);
+    std::printf("%s\n", switchport::nvn::find_cause_of_loss(arguments[1]).c_str());
     return 0;
   }
   return switchport::nvn::run_all() ? 0 : 1;

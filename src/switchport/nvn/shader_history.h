@@ -57,6 +57,8 @@ private:
   };
   void work(const std::stop_token &stop);
   void prepare(const Job &job);
+  /// Unless the player's file has it.
+  void write(std::uint64_t identity, const history::Record &record);
 
   history::RecordFile file_;
   Translate translate_;

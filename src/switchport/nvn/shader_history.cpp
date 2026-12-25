@@ -63,6 +63,15 @@ history::Record write_header(const RecordHeader &header) {
   return record;
 }
 
+history::Record with_code(RecordHeader header, const ShaderCode &code) {
+  header.code_bytes = static_cast<std::uint32_t>(code.code.size());
+  header.constant_bytes = static_cast<std::uint32_t>(code.constants.size());
+  history::Record record = write_header(header);
+  record.insert(record.end(), code.code.begin(), code.code.end());
+  record.insert(record.end(), code.constants.begin(), code.constants.end());
+  return record;
+}
+
 RecordedShader read_shader(const RecordHeader &header, std::span<const std::uint8_t> record) {
   const auto code = record.subspan(sizeof(header), header.code_bytes);
   const auto constants = record.subspan(sizeof(header) + header.code_bytes, header.constant_bytes);
@@ -199,10 +208,11 @@ void ShaderHistory::prepare(const Job &job) {
   }
   const RecordedShader shader = read_shader(*header, job.record);
   const ShaderCode &code = job.code == nullptr ? shader.code : *job.code;
-  auto variant = translate_(code, shader.state, shader.slots);
+  // Before the driver sees it, so that a shader that loses the graphics card is in the player's file.
   if (job.code != nullptr) {
-    add(code, *variant, shader.slots);
+    write(header->identity, with_code(*header, code));
   }
+  auto variant = translate_(code, shader.state, shader.slots);
   const std::lock_guard lock(mutex_);
   prepared_[header->hash].push_back(std::move(variant));
 }
@@ -230,15 +240,16 @@ void ShaderHistory::add(const ShaderCode &code, const ShaderVariant &variant, co
                       .images = slots.images,
                       .image_formats = slots.image_formats};
   header.identity = identity_of(header, variant);
+  write(header.identity, with_code(header, code));
+}
+
+void ShaderHistory::write(std::uint64_t identity, const history::Record &record) {
   {
     const std::lock_guard lock(mutex_);
-    if (!written_.insert(header.identity).second) {
+    if (!written_.insert(identity).second) {
       return;
     }
   }
-  history::Record record = write_header(header);
-  record.insert(record.end(), code.code.begin(), code.code.end());
-  record.insert(record.end(), code.constants.begin(), code.constants.end());
   file_.append(record);
 }
 

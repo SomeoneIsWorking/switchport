@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -188,7 +189,7 @@ private:
   /// Takes over what the GPU wrote to the same storage as a texture of another format or shape.
   void take_newer(const TextureInfo &texture, Image &image);
   void write_back(TextureInfo &texture, Image &image);
-  [[nodiscard]] VkCommandBuffer commands_for(const Image &image);
+  [[nodiscard]] VkCommandBuffer commands_for(const Image &image, std::string_view work);
   [[nodiscard]] VkImageView create_view(const Image &image, const ViewKey &key, const ResolvedView &range) const;
 
   const GpuDevice &device_;

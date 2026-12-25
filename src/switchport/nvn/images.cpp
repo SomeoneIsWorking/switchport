@@ -12,6 +12,8 @@ namespace switchport::nvn {
 
 namespace {
 
+constexpr std::string_view kUpload = "an image upload";
+
 /// Batches an image stays unused before it may go.
 constexpr std::uint64_t kIdleBatches = 240;
 
@@ -173,13 +175,16 @@ void ImageStore::pool_gone(const Pool &pool) {
   }
 }
 
-VkCommandBuffer ImageStore::commands_for(const Image &image) {
+VkCommandBuffer ImageStore::commands_for(const Image &image, std::string_view work) {
   if (image.used == stream_.ticket() && image.in_main) {
     leave_rendering_();
     full_barrier(stream_.commands());
+    stream_.mark(stream_.commands(), work);
     return stream_.commands();
   }
-  return stream_.early_commands();
+  const VkCommandBuffer commands = stream_.early_commands();
+  stream_.mark(commands, work);
+  return commands;
 }
 
 Image *ImageStore::find_shared(const TextureInfo &texture) const {
@@ -284,7 +289,9 @@ Image &ImageStore::create(TextureInfo &texture, bool as_storage) {
                                     .pBufferMemoryBarriers = nullptr,
                                     .imageMemoryBarrierCount = 1,
                                     .pImageMemoryBarriers = &barrier};
-  vkCmdPipelineBarrier2(stream_.early_commands(), &dependency);
+  const VkCommandBuffer commands = stream_.early_commands();
+  stream_.mark(commands, "a new image");
+  vkCmdPipelineBarrier2(commands, &dependency);
   images_.emplace(image.storage, std::move(owned));
   return image;
 }
@@ -329,6 +336,7 @@ void ImageStore::make_storage(TextureInfo &texture, Image *&image) {
                          .dstOffset = {},
                          .extent = texture.shape.extent(level)});
     }
+    stream_.mark(commands, "a copy to an image that shaders write");
     vkCmdCopyImage(commands,
                    old.handle,
                    VK_IMAGE_LAYOUT_GENERAL,
@@ -362,7 +370,7 @@ void ImageStore::destroy(Image &image) {
 }
 
 void ImageStore::clear(Image &image) {
-  const VkCommandBuffer commands = commands_for(image);
+  const VkCommandBuffer commands = commands_for(image, "an image clear");
   const FormatInfo &format = format_info(image.textures.front()->shape.format);
   const VkImageSubresourceRange range{.aspectMask = format.aspects(),
                                       .baseMipLevel = 0,
@@ -440,12 +448,16 @@ void ImageStore::upload(TextureInfo &texture, Image &image, const std::uint8_t *
                                                extent,
                                                image.redrawn);
       regions[level].bufferOffset = texels_of_level.offset;
-      vkCmdCopyBufferToImage(
-          commands_for(image), texels_of_level.buffer, image.handle, VK_IMAGE_LAYOUT_GENERAL, 1, &regions[level]);
+      vkCmdCopyBufferToImage(commands_for(image, kUpload),
+                             texels_of_level.buffer,
+                             image.handle,
+                             VK_IMAGE_LAYOUT_GENERAL,
+                             1,
+                             &regions[level]);
     }
     return;
   }
-  vkCmdCopyBufferToImage(commands_for(image),
+  vkCmdCopyBufferToImage(commands_for(image, kUpload),
                          staging.buffer,
                          image.handle,
                          VK_IMAGE_LAYOUT_GENERAL,
@@ -605,6 +617,7 @@ void ImageStore::take_newer(const TextureInfo &texture, Image &image) {
   const VkBufferImageCopy out = region(*newest, from_format);
   const VkBufferImageCopy in = region(image, to_format);
   full_barrier(commands);
+  stream_.mark(commands, "a copy between two images of the same memory");
   vkCmdCopyImageToBuffer(commands, newest->handle, VK_IMAGE_LAYOUT_GENERAL, between.buffer, 1, &out);
   full_barrier(commands);
   vkCmdCopyBufferToImage(commands, between.buffer, image.handle, VK_IMAGE_LAYOUT_GENERAL, 1, &in);
@@ -744,6 +757,7 @@ void ImageStore::write_back(TextureInfo &texture, Image &image) {
                                                       .layerCount = image.layers},
                                  .imageOffset = {},
                                  .imageExtent = extent};
+  stream_.mark(stream_.commands(), "a copy back to the program");
   vkCmdCopyImageToBuffer(stream_.commands(), image.handle, VK_IMAGE_LAYOUT_GENERAL, copy.buffer, 1, &region);
   image.returning = stream_.ticket();
   lucent::debug("texture",

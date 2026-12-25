@@ -61,6 +61,10 @@ public:
   [[nodiscard]] bool explains_faults() const {
     return explains_faults_;
   }
+  /// The driver can say which command it had reached (VK_NV_device_diagnostic_checkpoints).
+  [[nodiscard]] bool marks_commands() const {
+    return marks_commands_;
+  }
   [[nodiscard]] std::uint32_t subgroup_size() const {
     return subgroup_size_;
   }
@@ -86,6 +90,7 @@ private:
   std::uint32_t subgroup_size_ = 0;
   SharedPages shared_pages_ = SharedPages::Placed;
   bool explains_faults_ = false;
+  bool marks_commands_ = false;
 };
 
 /// A buffer the renderer owns, with its address and, when the CPU can write it, its mapping.

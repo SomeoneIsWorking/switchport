@@ -91,6 +91,7 @@ void Presenter::show(TextureInfo &texture, bool upper_left) {
   if (swapchain_ != nullptr) {
     renderer_.open_commands();
     const Image &picture = renderer_.images().use(texture, ImageStore::Intent::Read);
+    renderer_.stream().mark(renderer_.stream().commands(), "the copy to the window");
     shown = swapchain_->draw(renderer_.stream().commands(), picture, upper_left);
   }
   renderer_.flush(shown.value_or(PresentSync{}));

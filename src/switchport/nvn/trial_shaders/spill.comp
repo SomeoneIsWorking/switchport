@@ -1,0 +1,13 @@
+#version 450
+layout(local_size_x = 32) in;
+layout(set = 1, binding = 1) uniform Source { uvec4 value; } source;
+layout(set = 1, binding = 19) buffer Target { uvec4 value; } target;
+// Indexed by what only the buffer knows, so that it cannot stay in registers.
+uint words[1024];
+void main() {
+  uint place = gl_LocalInvocationIndex * source.value.x;
+  for (uint i = 0; i < 1024; i += 1) {
+    words[(place + i * 7) & 1023] = i;
+  }
+  atomicAdd(target.value.y, words[(place * 5 + source.value.y) & 1023]);
+}

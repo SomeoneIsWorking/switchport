@@ -19,7 +19,8 @@ struct GameOptions {
   std::filesystem::path key_file;
   std::vector<std::filesystem::path> packages;
   std::filesystem::path save_folder;
-  std::string language = "en-US";
+  /// The console's language codes such as "en-US", the player's first choice first. The game speaks the closest it has.
+  std::vector<std::string> languages;
   std::string user_name = "Player";
   /// A hidden run shows no window and makes no sound.
   bool hidden = false;
@@ -63,6 +64,10 @@ public:
   [[nodiscard]] const std::string &version() const {
     return system_->options().version;
   }
+  /// The languages the game has, by its control data.
+  [[nodiscard]] const std::vector<std::string> &languages() const {
+    return languages_;
+  }
 
   /// The guest address of a function a module exports, by its linker name.
   [[nodiscard]] std::optional<std::uint64_t> find_export(std::string_view name) const;
@@ -76,6 +81,7 @@ private:
   void watch(std::string_view place);
 
   loader::GamePackages packages_;
+  std::vector<std::string> languages_;
   std::unique_ptr<services::System> system_;
   std::unique_ptr<kernel::Process> process_;
   std::unordered_map<std::string, std::uint64_t> exports_;
@@ -85,8 +91,8 @@ private:
   std::string code_identity_;
 };
 
-/// Looks for the shader that lost the graphics card, for the log. Call after the game that lost it is gone; takes up
-/// to two minutes. `history_folder` is that game's.
-void explain_lost_card(const std::filesystem::path &history_folder);
+/// What loses the graphics card, in a line for the log and the player. Call after the game that lost it is gone; takes
+/// up to two minutes. `history_folder` is that game's.
+[[nodiscard]] std::string explain_lost_card(const std::filesystem::path &history_folder);
 
 } // namespace switchport

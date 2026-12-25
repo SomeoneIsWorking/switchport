@@ -70,6 +70,7 @@ void RenderPass::clear_now(const VkClearAttachment &attachment, const VkRect2D &
   enter();
   const VkClearRect rectangle{.rect = cut(area), .baseArrayLayer = 0, .layerCount = layers_};
   if (rectangle.rect.extent.width > 0 && rectangle.rect.extent.height > 0) {
+    stream_.mark(stream_.commands(), "a clear");
     vkCmdClearAttachments(stream_.commands(), 1, &attachment, 1, &rectangle);
   }
 }
@@ -178,6 +179,7 @@ void RenderPass::enter() {
                              .pColorAttachments = colors.data(),
                              .pDepthAttachment = shape_.has_depth ? &depth : nullptr,
                              .pStencilAttachment = shape_.has_stencil ? &stencil : nullptr};
+  stream_.mark(stream_.commands(), "the start of a pass");
   vkCmdBeginRendering(stream_.commands(), &info);
   stream_.note_work();
   pending_colors_ = 0;

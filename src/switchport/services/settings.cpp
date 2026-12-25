@@ -30,10 +30,14 @@ constexpr std::array<std::string_view, 18> kLanguages = {"ja",
                                                          "zh-Hant",
                                                          "pt-BR"};
 
+constexpr std::array<std::string_view, 4> kAmerican = {"en-US", "fr-CA", "es-419", "pt-BR"};
+
 class Settings final : public ipc::Service {
 public:
   explicit Settings(std::string_view language) : Service("set") {
-    const Region region = language == "ja" ? kJapan : language == "en-US" ? kAmericas : kEurope;
+    const Region region = language == "ja"                                            ? kJapan
+                          : std::ranges::find(kAmerican, language) != kAmerican.end() ? kAmericas
+                                                                                      : kEurope;
     const auto list = [](ipc::Request &request) {
       const auto target = request.output();
       const std::size_t count = std::min(target.size() / sizeof(std::uint64_t), kLanguages.size());

@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace switchport::host {
 
@@ -40,6 +41,9 @@ private:
   class Surface;
   std::unique_ptr<Surface> surface_;
 };
+
+/// The console's names of the languages this computer is set to, first choice first.
+[[nodiscard]] std::vector<std::string> preferred_languages();
 
 /// Tells the player why the program cannot go on; returns once they close the message.
 void show_error(std::string_view title, std::string_view message);

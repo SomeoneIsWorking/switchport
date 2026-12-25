@@ -29,7 +29,12 @@ A batch's shaders do not name the cause when the driver's own memory is at fault
 - The last batches that count as finished are listed too: Vulkan lets the wait for the one that lost the card succeed.
 - An address in the driver's report is looked up among the images too, freed ones included, and by its lower 32 bits (`ImageAddresses`). Images that
   shaders write are listed with their addresses.
-- After the game is gone `explain_lost_card` opens the card anew. It writes a buffer, writes a small 3D image and draws, each by itself. Then it makes the
-  player's recorded shaders one at a time with that work after each, and last all of them on four threads while the card works. The log says which
-  of these loses the card. That is two losses at most, because Windows stops for good after five in a minute. `switchport_shader_trial_test`; with a
-  player's file as argument it tries the real card.
+- After the game is gone `explain_lost_card` opens the card anew. It writes a buffer, writes a small 3D image, draws, runs a shader
+  that needs 4 KB of memory of its own and writes memory shared with the program, each by itself. Then it makes the player's recorded shaders one at
+  a time with that work after each, and last all of them on four threads while the card works. What loses the card is one line, for the log and the
+  player. That is two losses at most, because Windows stops for good after five in a minute. `switchport_shader_trial_test`; with a player's file as
+  argument it tries the real card.
+- A shader the port knew beforehand is in the player's file before the driver sees it, so the trial has the one that lost the card.
+- Where the driver has VK_NV_device_diagnostic_checkpoints, each command that has the card work is marked (`CommandMarks`), and after a loss the log
+  names the commands the card had begun and finished and those in between. Only the first 20000 batches: marks take time. Seen with a driver's
+  answers put in by the test only, since AMD's driver lacks it (`switchport_lost_device_test`).

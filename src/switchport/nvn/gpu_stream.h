@@ -1,9 +1,11 @@
 #pragma once
 
+#include "switchport/nvn/command_marks.h"
 #include "switchport/nvn/device_fault.h"
 #include "switchport/nvn/gpu_device.h"
 #include "switchport/timeline/timeline.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -11,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -101,6 +104,10 @@ public:
   void note_shader(std::uint64_t hash) {
     batch_->shaders.push_back(hash);
   }
+  /// Goes in front of each command that has the card work, for the report of a loss.
+  void mark(VkCommandBuffer commands, std::string_view kind, std::array<std::uint64_t, 2> shaders = {}) {
+    marks_.mark(commands, {.batch = ticket_, .early = commands == batch_->early, .kind = kind, .shaders = shaders});
+  }
   /// The graphics card was lost and nothing is drawn any more.
   [[nodiscard]] bool lost() const {
     return lost_;
@@ -148,6 +155,7 @@ private:
 
   const GpuDevice &device_;
   FaultNames names_;
+  CommandMarks marks_;
   Timeline &log_;
   TransientArena transient_;
   TransientArena descriptors_;

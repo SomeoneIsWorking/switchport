@@ -110,8 +110,8 @@ void TransientArena::reuse(std::vector<GpuBuffer> chunks) {
 }
 
 GpuStream::GpuStream(const GpuDevice &device, Timeline &timeline, FaultNames names)
-    : device_(device), names_(std::move(names)), log_(timeline), transient_(device, kTransientUsage, kTransientChunk),
-      descriptors_(device, kDescriptorUsage, kDescriptorChunk),
+    : device_(device), names_(std::move(names)), marks_(device.queue(), device.marks_commands()), log_(timeline),
+      transient_(device, kTransientUsage, kTransientChunk), descriptors_(device, kDescriptorUsage, kDescriptorChunk),
       readback_(device, VK_BUFFER_USAGE_TRANSFER_DST_BIT, kReadbackChunk, GpuBuffer::Access::Readback),
       scratch_(device,
                VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -186,6 +186,7 @@ VkCommandBuffer GpuStream::early_commands() {
 void GpuStream::submit(const PresentSync &present) {
   // Results the program reads itself.
   full_barrier(batch_->main);
+  mark(batch_->main, "the end of the batch");
   check(vkEndCommandBuffer(batch_->main), "finish a command buffer");
   std::array<VkCommandBufferSubmitInfo, 2> buffers{};
   std::uint32_t count = 0;
@@ -281,6 +282,9 @@ void GpuStream::report_loss(const Batch *refused) {
   }
   if (refused != nullptr) {
     lucent::error("gpu", "batch {} was refused, shaders{}", refused->ticket, list(refused->shaders));
+  }
+  for (const std::string &line : marks_.describe()) {
+    lucent::error("gpu", "{}", line);
   }
   for (const std::string &line : explain_fault(device_, names_)) {
     lucent::error("gpu", "{}", line);

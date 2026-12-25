@@ -42,6 +42,25 @@ std::uint32_t distance(std::uint32_t stride, std::size_t packed) {
   return stride == 0 ? static_cast<std::uint32_t>(packed) : stride;
 }
 
+constexpr std::string_view name_of(Op transfer) {
+  switch (transfer) {
+  case Op::CopyBuffer:
+    return "a buffer copy";
+  case Op::CopyBufferTexture:
+    return "a copy between a buffer and a texture";
+  case Op::CopyTexture:
+    return "a texture copy";
+  case Op::ClearBuffer:
+    return "a buffer clear";
+  case Op::ClearTexture:
+    return "a texture clear";
+  case Op::UpdateBuffer:
+    return "a buffer update";
+  default:
+    return "a reported value";
+  }
+}
+
 } // namespace
 
 Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
@@ -79,7 +98,9 @@ void Renderer::fill_pools() {
     const Transient source = stream_.transient().take(pool->size, 16);
     std::memcpy(source.data, pool->memory, pool->size);
     const VkBufferCopy region{.srcOffset = source.offset, .dstOffset = 0, .size = pool->size};
-    vkCmdCopyBuffer(stream_.early_commands(), source.buffer, pool->device.handle(), 1, &region);
+    const VkCommandBuffer commands = stream_.early_commands();
+    stream_.mark(commands, "a memory pool's first content");
+    vkCmdCopyBuffer(commands, source.buffer, pool->device.handle(), 1, &region);
   }
 }
 
@@ -136,6 +157,7 @@ template <typename Command> void Renderer::transfer(const std::uint8_t *data) {
     ++counts_.passes_cut_by_updates;
   }
   open_commands();
+  stream_.mark(stream_.commands(), name_of(Command::kOp));
   transfers_.run(payload<Command>(data));
   barrier_waiting_ = true;
 }
@@ -399,6 +421,8 @@ bool Renderer::prepare_draw(std::uint32_t primitive) {
   bind_shaders(sets);
   state_.apply(commands, targets, primitive);
   bind_vertex_buffers();
+  const ShaderCode *fragment = program_[NVN_SHADER_STAGE_FRAGMENT];
+  stream_.mark(commands, "a draw", {program_[NVN_SHADER_STAGE_VERTEX]->hash, fragment == nullptr ? 0 : fragment->hash});
   ++counts_.draws;
   ++since_flush_;
   return true;
@@ -587,6 +611,7 @@ void Renderer::dispatch(const Dispatch &command) {
   stream_.note_shader(code->hash);
   constexpr VkShaderStageFlagBits kCompute = VK_SHADER_STAGE_COMPUTE_BIT;
   vkCmdBindShadersEXT(commands, 1, &kCompute, &set.variant->handle);
+  stream_.mark(commands, "a dispatch", {code->hash});
   if (arguments) {
     vkCmdDispatchIndirect(commands, arguments->pool->buffer(), arguments->offset);
   } else {

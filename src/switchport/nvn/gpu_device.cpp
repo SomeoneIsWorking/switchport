@@ -30,6 +30,7 @@ constexpr std::array kDeviceExtensions = {
 constexpr std::array kPlacedPagesExtensions = {VK_KHR_MAP_MEMORY_2_EXTENSION_NAME,
                                                VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME};
 constexpr std::array kFaultExtensions = {VK_EXT_DEVICE_FAULT_EXTENSION_NAME};
+constexpr std::array kMarkExtensions = {VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME};
 constexpr std::array kImportedPagesExtensions = {VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME};
 
 /// The optional features asked for, as one chain.
@@ -252,6 +253,10 @@ void GpuDevice::create_device() {
     features.fault.deviceFaultVendorBinary = VK_FALSE;
   } else {
     features.leave_out(features.fault);
+  }
+  marks_commands_ = has_all(found, kMarkExtensions);
+  if (marks_commands_) {
+    extensions.insert(extensions.end(), kMarkExtensions.begin(), kMarkExtensions.end());
   }
   lucent::info("gpu", "the program's memory is {}", shared_pages_ == SharedPages::Placed ? "placed" : "imported");
   features.base.features.robustBufferAccess = VK_TRUE;

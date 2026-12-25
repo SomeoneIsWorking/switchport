@@ -1,6 +1,7 @@
 #include "switchport/host/window.h"
 
 #include "switchport/host/picture_surface.h"
+#include "switchport/services/languages.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -8,6 +9,8 @@
 #include <lucent/log.h>
 
 #include <atomic>
+#include <memory>
+#include <span>
 #include <stdexcept>
 
 namespace switchport::host {
@@ -144,6 +147,19 @@ bool Window::update() {
     surface_->handle(event);
   }
   return open;
+}
+
+std::vector<std::string> preferred_languages() {
+  int count = 0;
+  const std::unique_ptr<SDL_Locale *, decltype(&SDL_free)> locales(SDL_GetPreferredLocales(&count), &SDL_free);
+  std::vector<std::string> languages;
+  if (locales != nullptr) {
+    for (const SDL_Locale *locale : std::span(locales.get(), static_cast<std::size_t>(count))) {
+      languages.push_back(
+          services::console_language(locale->language, locale->country == nullptr ? "" : locale->country));
+    }
+  }
+  return languages;
 }
 
 void show_error(std::string_view title, std::string_view message) {

@@ -2,6 +2,7 @@
 
 #include "switchport/loader/module_placement.h"
 #include "switchport/nvn/shader_trial.h"
+#include "switchport/services/languages.h"
 
 #include <lucent/log.h>
 
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <format>
 #include <stdexcept>
+#include <utility>
 
 namespace switchport {
 
@@ -18,16 +20,26 @@ namespace {
 inline constexpr std::uint64_t kApplicationMemory = 0xCD500000;
 /// In a history folder.
 inline constexpr std::string_view kShaderHistory = "shaders";
-/// The version shown to players, from the application's control data.
-std::string read_version(const loader::GamePackages &packages) {
+
+/// What the application's control data says.
+struct ControlData {
+  std::vector<std::string> languages;
+  /// As shown to players.
+  std::string version;
+};
+
+ControlData read_control_data(const loader::GamePackages &packages) {
+  constexpr std::size_t kLanguagesOffset = 0x302C;
   constexpr std::size_t kVersionOffset = 0x3060;
   constexpr std::size_t kVersionBytes = 0x10;
   const auto control = packages.read_file("control:/control.nacp");
   if (!control || control->size() < kVersionOffset + kVersionBytes) {
     throw std::runtime_error("the packages have no control data");
   }
+  std::uint32_t languages = 0;
+  std::memcpy(&languages, control->data() + kLanguagesOffset, sizeof(languages));
   const auto *text = reinterpret_cast<const char *>(control->data() + kVersionOffset);
-  return {text, strnlen(text, kVersionBytes)};
+  return {.languages = services::languages_of(languages), .version = {text, strnlen(text, kVersionBytes)}};
 }
 
 } // namespace
@@ -39,10 +51,14 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
     throw std::runtime_error("the packages have no program metadata");
   }
   const loader::ProgramMetadata metadata = loader::parse_metadata(*metadata_file);
+  ControlData control = read_control_data(packages_);
+  languages_ = std::move(control.languages);
+  const std::string language = services::closest_language({.offered = languages_, .wanted = options.languages});
+  lucent::info("game", "speaks {}", language);
   system_ = std::make_unique<services::System>(
       services::SystemOptions{.program_id = packages_.program_id(),
-                              .version = read_version(packages_),
-                              .language = options.language,
+                              .version = std::move(control.version),
+                              .language = language,
                               .user_name = options.user_name,
                               .save_folder = options.save_folder,
                               .allowed_services = metadata.services,
@@ -137,8 +153,8 @@ kernel::RunningProgram Game::run() {
   return kernel::RunningProgram(*process_, entry_);
 }
 
-void explain_lost_card(const std::filesystem::path &history_folder) {
-  nvn::report_harmful_shader(history_folder / kShaderHistory);
+std::string explain_lost_card(const std::filesystem::path &history_folder) {
+  return nvn::find_cause_of_loss(history_folder / kShaderHistory);
 }
 
 } // namespace switchport

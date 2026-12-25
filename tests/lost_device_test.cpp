@@ -2,6 +2,7 @@
 // succeeds, and while work sent before is waited for. The stream has to say so once, stay usable for those who wait and
 // end without the card.
 
+#include "switchport/nvn/command_marks.h"
 #include "switchport/nvn/gpu_stream.h"
 
 #include <lucent/log.h>
@@ -44,6 +45,24 @@ VKAPI_ATTR VkResult VKAPI_CALL wait_late(VkDevice /*device*/,
                                          std::uint64_t /*timeout*/) {
   wait_ends.wait(false);
   return VK_SUCCESS;
+}
+
+/// Marks as the driver gives them back.
+const void *begun = nullptr;
+const void *finished = nullptr;
+
+VKAPI_ATTR void VKAPI_CALL keep_mark(VkCommandBuffer /*commands*/, const void *mark) {
+  begun = mark;
+}
+
+VKAPI_ATTR void VKAPI_CALL give_marks(VkQueue /*queue*/, std::uint32_t *count, VkCheckpointDataNV *marks) {
+  *count = 2;
+  if (marks != nullptr) {
+    marks[0].stage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+    marks[0].pCheckpointMarker = const_cast<void *>(begun);
+    marks[1].stage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+    marks[1].pCheckpointMarker = const_cast<void *>(finished);
+  }
 }
 
 FaultNames name_nothing() {
@@ -125,6 +144,33 @@ bool lost_with_work_unfinished(const GpuDevice &device, const std::string &log_f
                "a loss with work unfinished is in the log with that work");
 }
 
+/// Without the extension: its functions are given here.
+bool command_named() {
+  const auto real_mark = std::exchange(vkCmdSetCheckpointNV, &keep_mark);
+  const auto real_ask = std::exchange(vkGetQueueCheckpointDataNV, &give_marks);
+  CommandMarks marks(VK_NULL_HANDLE, true);
+  marks.mark(VK_NULL_HANDLE, {.batch = 7, .kind = "a draw", .shaders = {0xAAAA, 0xBBBB}});
+  finished = begun;
+  marks.mark(VK_NULL_HANDLE, {.batch = 8, .kind = "a dispatch", .shaders = {0xCCCC}});
+  // Recorded later and run before the dispatch.
+  marks.mark(VK_NULL_HANDLE, {.batch = 8, .early = true, .kind = "an upload"});
+  const void *last_open = begun;
+  marks.mark(VK_NULL_HANDLE, {.batch = 9, .kind = "never reached"});
+  begun = last_open;
+  std::string said;
+  for (const std::string &line : marks.describe()) {
+    said += line + "\n";
+  }
+  vkCmdSetCheckpointNV = real_mark;
+  vkGetQueueCheckpointDataNV = real_ask;
+  return holds(said == "the card's stage 0x1 had reached an upload in batch 8\n"
+                       "the card's stage 0x2000 had reached a draw in batch 7 000000000000aaaa 000000000000bbbb\n"
+                       "2 commands may not have been finished\n"
+                       "open: a draw in batch 7 000000000000aaaa 000000000000bbbb\n"
+                       "open: an upload in batch 8\n",
+               "the commands the card had reached are named in the order it runs them");
+}
+
 bool lost_while_waiting(const GpuDevice &device) {
   const auto real = std::exchange(vkWaitSemaphores, &refuse_wait);
   bool known = false;
@@ -151,7 +197,8 @@ int main(int /*count*/, char **arguments) {
     const bool sending = switchport::nvn::lost_when_sending(device, log_file);
     const bool unfinished = switchport::nvn::lost_with_work_unfinished(device, log_file);
     const bool waiting = switchport::nvn::lost_while_waiting(device);
-    return sending && unfinished && waiting ? 0 : 1;
+    const bool named = switchport::nvn::command_named();
+    return sending && unfinished && waiting && named ? 0 : 1;
   } catch (const std::exception &error) {
     std::printf("no graphics card to test with: %s\n", error.what());
     return 1;

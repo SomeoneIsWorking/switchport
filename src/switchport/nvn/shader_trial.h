@@ -7,11 +7,20 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 
 namespace switchport::nvn {
 
 /// What the trial has the card do, each by itself.
-enum class TrialWork : std::uint8_t { WriteBuffer, WriteImage, Draw };
+enum class TrialWork : std::uint8_t {
+  WriteBuffer,
+  WriteImage,
+  Draw,
+  /// A shader with more memory of its own than fits in registers.
+  Spill,
+  /// The same as `WriteBuffer` in memory the program and the card share.
+  WriteShared,
+};
 
 /// A freshly opened graphics card that shaders are made on.
 class TrialCard {
@@ -46,8 +55,8 @@ struct TrialResult {
                                       const std::function<std::unique_ptr<TrialCard>()> &open_card,
                                       std::chrono::seconds limit);
 
-/// Tries the shaders in a player's file and writes to the log which one loses the card. Only while nothing else in the
-/// program has the graphics card open.
-void report_harmful_shader(const std::filesystem::path &shaders);
+/// Tries the shaders in a player's file and returns, for the log and the player, what loses the card. Only while
+/// nothing else in the program has the graphics card open.
+[[nodiscard]] std::string find_cause_of_loss(const std::filesystem::path &shaders);
 
 } // namespace switchport::nvn

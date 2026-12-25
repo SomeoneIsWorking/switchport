@@ -1,8 +1,10 @@
 #include "switchport/nvn/shader_trial.h"
 
+#include "switchport/memory/host_pages.h"
 #include "switchport/nvn/descriptor_layout.h"
 #include "switchport/nvn/draw_state.h"
 #include "switchport/nvn/gpu_device.h"
+#include "switchport/nvn/pools.h"
 #include "switchport/nvn/shader_history.h"
 #include "switchport/nvn/shaders.h"
 #include "switchport/nvn/trial_shaders.h"
@@ -15,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <format>
 #include <iterator>
 #include <span>
 #include <stop_token>
@@ -40,6 +43,7 @@ constexpr std::uint32_t kImageBinding = 35;
 constexpr VkExtent3D kVolume{.width = 1, .height = 1, .depth = 6};
 constexpr VkFormat kVolumeFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 constexpr std::size_t kMakers = 4;
+constexpr std::uint64_t kSharedBytes = 1ULL << 20;
 
 std::string_view name_of(TrialWork work) {
   switch (work) {
@@ -47,6 +51,10 @@ std::string_view name_of(TrialWork work) {
     return "a shader that writes a buffer";
   case TrialWork::WriteImage:
     return "a shader that writes an image";
+  case TrialWork::Spill:
+    return "a shader with much memory of its own";
+  case TrialWork::WriteShared:
+    return "a shader that writes memory shared with the program";
   default:
     return "a draw";
   }
@@ -57,6 +65,24 @@ struct TrialImage {
   VkImage image = VK_NULL_HANDLE;
   VmaAllocation memory = VK_NULL_HANDLE;
   VkImageView view = VK_NULL_HANDLE;
+};
+
+/// Memory as the program gets it.
+class ProgramPages {
+public:
+  ProgramPages() = default;
+  ~ProgramPages() {
+    memory::host::unreserve(base_, kSharedBytes);
+  }
+  ProgramPages(const ProgramPages &) = delete;
+  ProgramPages &operator=(const ProgramPages &) = delete;
+
+  [[nodiscard]] std::uint8_t *data() const {
+    return reinterpret_cast<std::uint8_t *>(base_); // NOLINT(performance-no-int-to-ptr): a host address
+  }
+
+private:
+  std::uint64_t base_ = memory::host::allocate(kSharedBytes);
 };
 
 /// The card as the renderer opens it, with small work of each kind.
@@ -74,7 +100,7 @@ public:
     for (const auto &variant : made_) {
       vkDestroyShaderEXT(device, variant->handle, nullptr);
     }
-    for (const VkShaderEXT shader : {copy_, fill_, triangle_, color_}) {
+    for (const VkShaderEXT shader : {copy_, fill_, spill_, triangle_, color_}) {
       vkDestroyShaderEXT(device, shader, nullptr);
     }
     vkDestroyFence(device, fence_, nullptr);
@@ -93,7 +119,8 @@ public:
   }
 
   std::optional<TrialWork> lost_with() override {
-    for (const TrialWork work : {TrialWork::WriteBuffer, TrialWork::WriteImage, TrialWork::Draw}) {
+    for (const TrialWork work :
+         {TrialWork::WriteBuffer, TrialWork::WriteImage, TrialWork::Draw, TrialWork::Spill, TrialWork::WriteShared}) {
       if (!survives(work)) {
         return work;
       }
@@ -177,6 +204,7 @@ private:
   void make_shaders() {
     copy_ = make_shader(VK_SHADER_STAGE_COMPUTE_BIT, 0, trial_shaders::kCopy);
     fill_ = make_shader(VK_SHADER_STAGE_COMPUTE_BIT, 0, trial_shaders::kFill);
+    spill_ = make_shader(VK_SHADER_STAGE_COMPUTE_BIT, 0, trial_shaders::kSpill);
     triangle_ = make_shader(VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, trial_shaders::kTriangle);
     color_ = make_shader(VK_SHADER_STAGE_FRAGMENT_BIT, 0, trial_shaders::kColor);
   }
@@ -233,11 +261,11 @@ private:
                          kCopied | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
   }
 
-  void describe(std::uint32_t binding, const GpuBuffer &buffer) {
+  void describe(std::uint32_t binding, VkDeviceAddress address, VkDeviceSize bytes, VkDeviceSize set = 0) {
     const VkDescriptorAddressInfoEXT place{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_ADDRESS_INFO_EXT,
                                            .pNext = nullptr,
-                                           .address = buffer.address(),
-                                           .range = buffer.size(),
+                                           .address = address,
+                                           .range = bytes,
                                            .format = VK_FORMAT_UNDEFINED};
     VkDescriptorGetInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT,
                                 .pNext = nullptr,
@@ -245,25 +273,31 @@ private:
                                 .data = {}};
     // The members of the union are pointers to the same structure.
     info.data.pUniformBuffer = &place;
-    write(binding, info);
+    write(binding, info, set);
   }
 
-  void write(std::uint32_t binding, const VkDescriptorGetInfoEXT &info) {
-    vkGetDescriptorEXT(
-        device_.handle(), &info, layout_.descriptor_bytes(binding), descriptors_.mapped() + layout_.offset(binding));
+  void write(std::uint32_t binding, const VkDescriptorGetInfoEXT &info, VkDeviceSize set = 0) {
+    vkGetDescriptorEXT(device_.handle(),
+                       &info,
+                       layout_.descriptor_bytes(binding),
+                       descriptors_.mapped() + set + layout_.offset(binding));
   }
 
   void write_descriptors() {
     VkDeviceSize bytes = 0;
     vkGetDescriptorSetLayoutSizeEXT(device_.handle(), layout_.sets()[1], &bytes);
-    descriptors_ = GpuBuffer(device_, bytes, kDescriptorUsage, GpuBuffer::Access::Upload);
-    std::memset(descriptors_.mapped(), 0, bytes);
+    const VkDeviceSize step = device_.descriptor_sizes().descriptorBufferOffsetAlignment;
+    shared_set_ = (bytes + step - 1) / step * step;
+    descriptors_ = GpuBuffer(device_, shared_set_ + bytes, kDescriptorUsage, GpuBuffer::Access::Upload);
+    std::memset(descriptors_.mapped(), 0, shared_set_ + bytes);
     constexpr std::array<std::uint32_t, 4> kOnes{1, 1, 1, 1};
     source_ = GpuBuffer(device_, sizeof(kOnes), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, GpuBuffer::Access::Upload);
     std::memcpy(source_.mapped(), kOnes.data(), sizeof(kOnes));
     target_ = GpuBuffer(device_, sizeof(kOnes), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer::Access::Device);
-    describe(kSourceBinding, source_);
-    describe(kTargetBinding, target_);
+    describe(kSourceBinding, source_.address(), source_.size());
+    describe(kTargetBinding, target_.address(), target_.size());
+    describe(kSourceBinding, shared_.address(), sizeof(kOnes), shared_set_);
+    describe(kTargetBinding, shared_.address() + kSharedBytes / 2, sizeof(kOnes), shared_set_);
     const VkDescriptorImageInfo volume{
         .sampler = VK_NULL_HANDLE, .imageView = volume_.view, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
     VkDescriptorGetInfoEXT info{.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT,
@@ -305,6 +339,12 @@ private:
     case TrialWork::WriteBuffer:
       dispatch(copy_);
       break;
+    case TrialWork::Spill:
+      dispatch(spill_);
+      break;
+    case TrialWork::WriteShared:
+      dispatch(copy_, shared_set_);
+      break;
     case TrialWork::WriteImage:
       make_writable(volume_.image);
       dispatch(fill_);
@@ -317,15 +357,14 @@ private:
     check(vkEndCommandBuffer(commands_), "end the trial's commands");
   }
 
-  void bind_set(VkPipelineBindPoint point, std::uint32_t set) {
+  void bind_set(VkPipelineBindPoint point, std::uint32_t set, VkDeviceSize offset = 0) {
     constexpr std::uint32_t kBuffer = 0;
-    constexpr VkDeviceSize kOffset = 0;
-    vkCmdSetDescriptorBufferOffsetsEXT(commands_, point, layout_.pipeline(), set, 1, &kBuffer, &kOffset);
+    vkCmdSetDescriptorBufferOffsetsEXT(commands_, point, layout_.pipeline(), set, 1, &kBuffer, &offset);
   }
 
-  void dispatch(VkShaderEXT shader) {
+  void dispatch(VkShaderEXT shader, VkDeviceSize set = 0) {
     constexpr VkShaderStageFlagBits kStage = VK_SHADER_STAGE_COMPUTE_BIT;
-    bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, 1);
+    bind_set(VK_PIPELINE_BIND_POINT_COMPUTE, 1, set);
     vkCmdBindShadersEXT(commands_, 1, &kStage, &shader);
     vkCmdDispatch(commands_, 1, 1, 1);
   }
@@ -416,6 +455,7 @@ private:
   std::vector<std::unique_ptr<ShaderVariant>> made_;
   VkShaderEXT copy_ = VK_NULL_HANDLE;
   VkShaderEXT fill_ = VK_NULL_HANDLE;
+  VkShaderEXT spill_ = VK_NULL_HANDLE;
   VkShaderEXT triangle_ = VK_NULL_HANDLE;
   VkShaderEXT color_ = VK_NULL_HANDLE;
   TrialImage picture_;
@@ -423,6 +463,9 @@ private:
   GpuBuffer descriptors_;
   GpuBuffer source_;
   GpuBuffer target_;
+  ProgramPages pages_;
+  SharedMemory shared_{device_, pages_.data(), kSharedBytes};
+  VkDeviceSize shared_set_ = 0;
   VkCommandPool command_pool_ = VK_NULL_HANDLE;
   VkCommandBuffer commands_ = VK_NULL_HANDLE;
   VkFence fence_ = VK_NULL_HANDLE;
@@ -456,9 +499,9 @@ TrialResult try_shaders(std::size_t count,
   return result;
 }
 
-void report_harmful_shader(const std::filesystem::path &shaders) {
+std::string find_cause_of_loss(const std::filesystem::path &shaders) {
   const std::vector<RecordedShader> recorded = read_shaders(shaders);
-  lucent::info("trial", "looking for a shader that loses the graphics card, {} to try", recorded.size());
+  lucent::info("trial", "looking for what loses the graphics card, {} shaders to try", recorded.size());
   try {
     const TrialResult result = try_shaders(
         recorded.size(),
@@ -467,26 +510,24 @@ void report_harmful_shader(const std::filesystem::path &shaders) {
         },
         kLongestTrial);
     if (result.lost_without) {
-      lucent::error(
-          "trial", "{} loses the graphics card without any of the game's shaders", name_of(*result.lost_without));
-    } else if (result.harmful) {
-      const ShaderCode &code = recorded.at(*result.harmful).code;
-      lucent::error("trial",
-                    "the graphics card is lost once shader {:016x} exists (stage {}, {} bytes, number {}), {}",
-                    code.hash,
-                    static_cast<int>(code.stage),
-                    code.code.size(),
-                    result.made,
-                    result.alone ? "also alone" : "but not alone");
-    } else if (result.lost_while_making) {
-      lucent::error("trial",
-                    "{} loses the graphics card while other threads make shaders, but no shader does by being there",
-                    name_of(*result.lost_while_making));
-    } else {
-      lucent::info("trial", "no shader loses the graphics card by being there or being made, {} tried", result.made);
+      return std::format("{} loses the card without any of the game's shaders", name_of(*result.lost_without));
     }
+    if (result.harmful) {
+      const ShaderCode &code = recorded.at(*result.harmful).code;
+      return std::format("shader {:016x} loses the card by being there ({}; stage {}, {} bytes, number {} of {})",
+                         code.hash,
+                         result.alone ? "also alone" : "not alone",
+                         static_cast<int>(code.stage),
+                         code.code.size(),
+                         result.made,
+                         recorded.size());
+    }
+    if (result.lost_while_making) {
+      return std::format("{} loses the card while shaders are made", name_of(*result.lost_while_making));
+    }
+    return std::format("none of {} shaders loses the card, {} tried", recorded.size(), result.made);
   } catch (const std::exception &error) {
-    lucent::error("trial", "the graphics card cannot be tried: {}", error.what());
+    return std::format("the card cannot be tried: {}", error.what());
   }
 }
 
