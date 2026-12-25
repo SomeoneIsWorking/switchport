@@ -6,6 +6,7 @@
 
 #include <lucent/log.h>
 
+#include <algorithm>
 #include <charconv>
 #include <cstring>
 #include <format>
@@ -97,6 +98,9 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
   for (const std::string &place : options.watches) {
     watch(place);
   }
+  if (!options.arguments.empty()) {
+    give_arguments(options.arguments);
+  }
 }
 
 Game::~Game() {
@@ -145,6 +149,40 @@ void Game::watch(std::string_view place) {
     throw std::runtime_error(std::format("{} is not a place like main+0x1234", place));
   }
   process_->watch(module(place.substr(0, plus)).base + offset);
+}
+
+void Game::give_arguments(const std::vector<std::string> &arguments) {
+  const auto count_function = find_export("_ZN2nn2os11GetHostArgcEv");
+  const auto words_function = find_export("_ZN2nn2os11GetHostArgvEv");
+  if (!count_function || !words_function) {
+    throw std::runtime_error("the program has no functions for a command line");
+  }
+  // One page: the pointers with a null after them, then the text.
+  std::vector<std::uint64_t> pointers;
+  std::string text;
+  const std::uint64_t page = process_->add_page();
+  const std::uint64_t text_offset = (arguments.size() + 2) * sizeof(std::uint64_t);
+  const auto add = [&](std::string_view word) {
+    pointers.push_back(page + text_offset + text.size());
+    text.append(word).push_back('\0');
+  };
+  add("main");
+  for (const std::string &argument : arguments) {
+    add(argument);
+  }
+  if (text_offset + text.size() > memory::kPageSize) {
+    throw std::runtime_error("the program's command line is too long");
+  }
+  // NOLINTNEXTLINE(performance-no-int-to-ptr): guest memory is at the same addresses here
+  auto *bytes = reinterpret_cast<std::uint8_t *>(page);
+  std::memcpy(bytes, pointers.data(), pointers.size() * sizeof(std::uint64_t));
+  std::ranges::copy(text, bytes + text_offset);
+  process_->replace(*count_function, "GetHostArgc", [count = pointers.size()](cpu::Core &core) {
+    core.set_x(0, count);
+  });
+  process_->replace(*words_function, "GetHostArgv", [page](cpu::Core &core) {
+    core.set_x(0, page);
+  });
 }
 
 kernel::RunningProgram Game::run() {

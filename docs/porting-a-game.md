@@ -72,8 +72,10 @@ What the example learned about this order: hooks are made after `Game` and befor
 - a hidden, silent run with a time limit and one log (`tools/run_hidden.py`);
 - a loopback control channel with `/frame`, `/controller`, `/threads`, `/graphics`, `/draws`, `/texture`, `/memory`, `/timeline`, `/quit`;
 - a save folder of its own for tests, never the player's;
-- a `/state` that names the screen the game is on, and commands that load a save or enter a place directly. The example put this off
-  (its plan 0019) and paid with minutes of timed button presses in every run.
+- a `/state` that names the stage the game is in, and commands that load a save or enter a place directly. The example put this off
+  (its plan 0019) and paid with minutes of timed button presses in every run. Look for them in the program's type information: Snowdrop's
+  names every stage of the game's life, and one place runs the current one (see `src/sparks_of_hope/life_cycle.*`);
+- `GameOptions::arguments`, the program's command line. Many programs still ask for their makers' switches there.
 
 ## 3. From first start to play
 

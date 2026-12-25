@@ -26,6 +26,8 @@ struct GameOptions {
   bool hidden = false;
   /// For maintainers: guest places such as "main+0x1234" whose arguments are logged each time they are reached.
   std::vector<std::string> watches;
+  /// For maintainers: the words of the program's command line, which has none on the console.
+  std::vector<std::string> arguments;
   /// For maintainers: where every shader is written as SPIR-V; empty for nowhere.
   std::filesystem::path shader_folder;
   /// For maintainers: how shaders are drawn with; without it the graphics driver decides.
@@ -81,6 +83,7 @@ public:
 private:
   void load_modules();
   void watch(std::string_view place);
+  void give_arguments(const std::vector<std::string> &arguments);
 
   loader::GamePackages packages_;
   std::vector<std::string> languages_;
