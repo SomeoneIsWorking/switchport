@@ -85,4 +85,8 @@ private:
   std::string code_identity_;
 };
 
+/// Looks for the shader that lost the graphics card, for the log. Call after the game that lost it is gone; takes up
+/// to two minutes. `history_folder` is that game's.
+void explain_lost_card(const std::filesystem::path &history_folder);
+
 } // namespace switchport

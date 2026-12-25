@@ -51,6 +51,8 @@ function working on the program's own NVN objects (`nvn/objects.h`).
   waits for them.
 - `Driver::stopped()` is true after a loss or an error in the renderer. The product then ends the program and tells the player.
 - `Driver::lose_card()` causes one for a test. The `batch` log channel names every batch with its shaders, to find a player's batch in a run here.
+- `shader_trial` finds, after the game is gone, the shader whose making loses the card; `trial_shaders.h` holds its own shaders, made from
+  `trial_shaders/`.
 
 ## Contracts
 

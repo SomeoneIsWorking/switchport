@@ -24,7 +24,7 @@ namespace {
 inline constexpr std::string_view kFormat = "shaders 1";
 
 /// In front of the code and the constants. Written as it is, so it has no gaps.
-struct RecordedShader {
+struct RecordHeader {
   std::uint64_t identity = 0;
   std::uint64_t hash = 0;
   std::uint32_t stage = 0;
@@ -42,16 +42,10 @@ struct RecordedShader {
   std::array<std::uint16_t, kImageSlots> images{};
   std::array<std::uint8_t, kImageSlots> image_formats{};
 };
-static_assert(std::is_trivially_copyable_v<RecordedShader>);
+static_assert(std::is_trivially_copyable_v<RecordHeader>);
 
-struct Shader {
-  ShaderCode code;
-  ShaderState state;
-  SlotKinds slots;
-};
-
-std::optional<RecordedShader> read_header(std::span<const std::uint8_t> record) {
-  RecordedShader header;
+std::optional<RecordHeader> read_header(std::span<const std::uint8_t> record) {
+  RecordHeader header;
   if (record.size() < sizeof(header)) {
     return std::nullopt;
   }
@@ -63,16 +57,16 @@ std::optional<RecordedShader> read_header(std::span<const std::uint8_t> record) 
   return header;
 }
 
-history::Record write_header(const RecordedShader &header) {
+history::Record write_header(const RecordHeader &header) {
   history::Record record(sizeof(header));
   std::memcpy(record.data(), &header, sizeof(header));
   return record;
 }
 
-Shader read_shader(const RecordedShader &header, std::span<const std::uint8_t> record) {
+RecordedShader read_shader(const RecordHeader &header, std::span<const std::uint8_t> record) {
   const auto code = record.subspan(sizeof(header), header.code_bytes);
   const auto constants = record.subspan(sizeof(header) + header.code_bytes, header.constant_bytes);
-  Shader shader;
+  RecordedShader shader;
   shader.code.stage = static_cast<NVNshaderStage>(header.stage);
   shader.code.hash = header.hash;
   shader.code.code.assign(code.begin(), code.end());
@@ -92,7 +86,7 @@ Shader read_shader(const RecordedShader &header, std::span<const std::uint8_t> r
 }
 
 /// The same for translations that `ShaderStore::find` takes for one another.
-std::uint64_t identity_of(RecordedShader header, const ShaderVariant &variant) {
+std::uint64_t identity_of(RecordHeader header, const ShaderVariant &variant) {
   header.identity = 0;
   header.textures = {};
   header.images = {};
@@ -123,6 +117,20 @@ std::optional<history::Record> without_code(const history::Record &record) {
 std::optional<std::uint64_t> identity_of(const history::Record &record) {
   const auto header = read_header(record);
   return header ? std::optional(header->identity) : std::nullopt;
+}
+
+std::vector<RecordedShader> read_shaders(const std::filesystem::path &file) {
+  std::vector<RecordedShader> shaders;
+  const auto records = history::read_records(file);
+  if (!records || records->key != history::hash_key(kFormat)) {
+    return shaders;
+  }
+  for (const history::Record &record : records->records) {
+    if (const auto header = read_header(record); header && header->code_bytes != 0) {
+      shaders.push_back(read_shader(*header, record));
+    }
+  }
+  return shaders;
 }
 
 ShaderHistory::ShaderHistory(const history::Files &files, Translate translate)
@@ -189,7 +197,7 @@ void ShaderHistory::prepare(const Job &job) {
   if (!header) {
     return;
   }
-  const Shader shader = read_shader(*header, job.record);
+  const RecordedShader shader = read_shader(*header, job.record);
   const ShaderCode &code = job.code == nullptr ? shader.code : *job.code;
   auto variant = translate_(code, shader.state, shader.slots);
   if (job.code != nullptr) {
@@ -206,21 +214,21 @@ ShaderHistory::Variants ShaderHistory::take(std::uint64_t hash) {
 }
 
 void ShaderHistory::add(const ShaderCode &code, const ShaderVariant &variant, const SlotKinds &slots) {
-  RecordedShader header{.hash = code.hash,
-                        .stage = static_cast<std::uint32_t>(code.stage),
-                        .code_bytes = static_cast<std::uint32_t>(code.code.size()),
-                        .constant_bytes = static_cast<std::uint32_t>(code.constants.size()),
-                        .shared_memory = code.shared_memory,
-                        .workgroup = code.workgroup,
-                        .flags = variant.state.flags,
-                        .unwritten = variant.state.unwritten,
-                        .attributes = variant.state.attributes,
-                        .outputs = variant.state.outputs,
-                        .topology = variant.state.topology,
-                        .point_size = variant.state.point_size,
-                        .textures = slots.textures,
-                        .images = slots.images,
-                        .image_formats = slots.image_formats};
+  RecordHeader header{.hash = code.hash,
+                      .stage = static_cast<std::uint32_t>(code.stage),
+                      .code_bytes = static_cast<std::uint32_t>(code.code.size()),
+                      .constant_bytes = static_cast<std::uint32_t>(code.constants.size()),
+                      .shared_memory = code.shared_memory,
+                      .workgroup = code.workgroup,
+                      .flags = variant.state.flags,
+                      .unwritten = variant.state.unwritten,
+                      .attributes = variant.state.attributes,
+                      .outputs = variant.state.outputs,
+                      .topology = variant.state.topology,
+                      .point_size = variant.state.point_size,
+                      .textures = slots.textures,
+                      .images = slots.images,
+                      .image_formats = slots.image_formats};
   header.identity = identity_of(header, variant);
   {
     const std::lock_guard lock(mutex_);

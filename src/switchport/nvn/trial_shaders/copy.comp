@@ -1,0 +1,7 @@
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 1, binding = 1) uniform Source { uvec4 value; } source;
+layout(set = 1, binding = 19) buffer Target { uvec4 value; } target;
+void main() {
+  target.value += source.value;
+}

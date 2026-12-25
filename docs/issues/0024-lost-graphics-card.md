@@ -23,3 +23,8 @@ shader is the one it was lost in. `switchport_lost_device_test` loses a card whi
 A player's log (sparks-of-hope issue 0020) ends at refused work while earlier work was unfinished. The loss was then left to the wait for that
 earlier work, which Vulkan lets succeed, so the log could stay without an account. Every loss is now reported where it is first seen, with all
 unfinished batches (`switchport_lost_device_test`).
+
+Some cards are lost once a certain shader exists, used or not, so the batches cannot name it. After a loss `explain_lost_card` opens the card
+anew, makes the player's recorded shaders one at a time with a small draw and dispatch after each, and logs the one that loses it and whether it
+does so alone. It loses the card twice at most, because Windows stops for good after five losses in a minute (`switchport_shader_trial_test`; with
+a player's file as argument it tries the real card).

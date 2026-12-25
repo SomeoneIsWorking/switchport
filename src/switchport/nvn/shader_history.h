@@ -7,6 +7,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -18,6 +19,15 @@
 #include <vector>
 
 namespace switchport::nvn {
+
+/// What went into one translation.
+struct RecordedShader {
+  ShaderCode code;
+  ShaderState state;
+  SlotKinds slots;
+};
+/// All translations of a player's file, in the order they were made.
+[[nodiscard]] std::vector<RecordedShader> read_shaders(const std::filesystem::path &file);
 
 /// Translates the shaders that earlier runs drew with, in the background, and writes down those this run adds.
 /// What is kept is what went into a translation, so that a newer translator starts from the same. The records that come

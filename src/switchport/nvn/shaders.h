@@ -164,13 +164,14 @@ public:
   /// The translation that fits what is bound, made now if there is none; null when it cannot be translated.
   const ShaderVariant *find(ShaderCode &code, const ShaderState &state, const BoundSlots &slots);
   VkDeviceAddress constants(ShaderCode &code) const;
+  /// A translation nobody else has: the caller destroys its shader.
+  [[nodiscard]] std::unique_ptr<ShaderVariant>
+  translate(const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const;
   [[nodiscard]] std::uint64_t translations() const {
     return translations_;
   }
 
 private:
-  [[nodiscard]] std::unique_ptr<ShaderVariant>
-  translate(const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const;
   void write(const ShaderCode &code, std::span<const std::uint32_t> words) const;
   [[nodiscard]] VkShaderEXT create(const ShaderCode &code, std::span<const std::uint32_t> words) const;
 

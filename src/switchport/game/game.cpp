@@ -1,6 +1,7 @@
 #include "switchport/game/game.h"
 
 #include "switchport/loader/module_placement.h"
+#include "switchport/nvn/shader_trial.h"
 
 #include <lucent/log.h>
 
@@ -15,6 +16,8 @@ namespace {
 
 /// The memory a console with 4 GB gives an application.
 inline constexpr std::uint64_t kApplicationMemory = 0xCD500000;
+/// In a history folder.
+inline constexpr std::string_view kShaderHistory = "shaders";
 /// The version shown to players, from the application's control data.
 std::string read_version(const loader::GamePackages &packages) {
   constexpr std::size_t kVersionOffset = 0x3060;
@@ -73,7 +76,7 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
         return find_export(name);
       },
       window == nullptr ? nullptr : &window->surface(),
-      nvn::ShaderFiles{.dump_folder = options.shader_folder, .history = history("shaders")});
+      nvn::ShaderFiles{.dump_folder = options.shader_folder, .history = history(kShaderHistory)});
   for (const std::string &place : options.watches) {
     watch(place);
   }
@@ -132,6 +135,10 @@ kernel::RunningProgram Game::run() {
     process_->remember_code(code_files_, code_identity_);
   }
   return kernel::RunningProgram(*process_, entry_);
+}
+
+void explain_lost_card(const std::filesystem::path &history_folder) {
+  nvn::report_harmful_shader(history_folder / kShaderHistory);
 }
 
 } // namespace switchport
