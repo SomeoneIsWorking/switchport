@@ -142,6 +142,16 @@ std::optional<std::string> Driver::trace_frame(std::chrono::milliseconds timeout
   return parts_->renderer.trace().take(timeout);
 }
 
+bool Driver::stopped() const {
+  return parts_->renderer.stream().lost() || parts_->thread.failed();
+}
+
+void Driver::lose_card() {
+  parts_->thread.post([&stream = parts_->renderer.stream()] {
+    stream.lose();
+  });
+}
+
 std::uint64_t Driver::presented() const {
   return parts_->presenter.presented();
 }

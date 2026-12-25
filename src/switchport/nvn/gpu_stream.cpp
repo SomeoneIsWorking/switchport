@@ -6,6 +6,10 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
+#include <iterator>
+#include <stdexcept>
+#include <string>
 
 namespace switchport::nvn {
 
@@ -27,6 +31,18 @@ void begin(VkCommandBuffer commands) {
                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
                                       .pInheritanceInfo = nullptr};
   check(vkBeginCommandBuffer(commands, &info), "begin a command buffer");
+}
+
+/// Each shader once.
+std::string list(std::vector<std::uint64_t> shaders) {
+  std::ranges::sort(shaders);
+  const auto repeated = std::ranges::unique(shaders);
+  shaders.erase(repeated.begin(), repeated.end());
+  std::string text;
+  for (const std::uint64_t hash : shaders) {
+    std::format_to(std::back_inserter(text), " {:016x}", hash);
+  }
+  return text;
 }
 
 } // namespace
@@ -91,9 +107,9 @@ void TransientArena::reuse(std::vector<GpuBuffer> chunks) {
   }
 }
 
-GpuStream::GpuStream(const GpuDevice &device, Timeline &timeline)
-    : device_(device), log_(timeline), transient_(device, kTransientUsage, kTransientChunk),
-      descriptors_(device, kDescriptorUsage, kDescriptorChunk),
+GpuStream::GpuStream(const GpuDevice &device, Timeline &timeline, NameAddress name_address)
+    : device_(device), name_address_(std::move(name_address)), log_(timeline),
+      transient_(device, kTransientUsage, kTransientChunk), descriptors_(device, kDescriptorUsage, kDescriptorChunk),
       readback_(device, VK_BUFFER_USAGE_TRANSFER_DST_BIT, kReadbackChunk, GpuBuffer::Access::Readback),
       scratch_(device,
                VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -204,7 +220,16 @@ void GpuStream::submit(const PresentSync &present) {
                            .signalSemaphoreInfoCount = present.signal != VK_NULL_HANDLE ? 2U : 1U,
                            .pSignalSemaphoreInfos = signals.data()};
   batch_->sent = cpu::system_tick();
-  check(vkQueueSubmit2(device_.queue(), 1, &info, VK_NULL_HANDLE), "send work to the graphics card");
+  const VkResult result = vkQueueSubmit2(device_.queue(), 1, &info, VK_NULL_HANDLE);
+  if (result == VK_ERROR_DEVICE_LOST) {
+    lose();
+  }
+  check(result, "send work to the graphics card");
+  lucent::debug("batch",
+                "{}{}:{}",
+                batch_->ticket,
+                present.wait == VK_NULL_HANDLE ? "" : " shown",
+                lucent::channel_on("batch") ? list(batch_->shaders) : std::string());
   batch_->transient = transient_.finish();
   batch_->descriptors = descriptors_.finish();
   batch_->readback = readback_.finish();
@@ -222,6 +247,7 @@ void GpuStream::finish(Batch &batch) {
     action();
   }
   batch.actions.clear();
+  batch.shaders.clear();
   transient_.reuse(std::exchange(batch.transient, {}));
   descriptors_.reuse(std::exchange(batch.descriptors, {}));
   readback_.reuse(std::exchange(batch.readback, {}));
@@ -229,6 +255,31 @@ void GpuStream::finish(Batch &batch) {
   check(vkResetCommandPool(device_.handle(), batch.pool, 0), "reset a command pool");
   batch.early_begun = false;
   batch.has_work = false;
+}
+
+void GpuStream::lose() {
+  // The batch it was lost in may be one sent before, whose loss `watch` reports.
+  bool waiting = false;
+  {
+    const std::lock_guard lock(mutex_);
+    waiting = finished_ + 1 < batch_->ticket;
+  }
+  if (!waiting) {
+    report_loss(*batch_);
+  }
+  lost_ = true;
+  throw std::runtime_error("the graphics card is lost");
+}
+
+void GpuStream::report_loss(const Batch &batch) {
+  if (loss_reported_.exchange(true)) {
+    return;
+  }
+  lucent::error("gpu", "the graphics card stopped answering in batch {}, shaders{}", batch.ticket, list(batch.shaders));
+  for (const std::string &line : explain_fault(device_, name_address_)) {
+    lucent::error("gpu", "{}", line);
+  }
+  lost_ = true;
 }
 
 void GpuStream::watch() {
@@ -253,7 +304,7 @@ void GpuStream::watch() {
                                    .pValues = &batch->ticket};
     const VkResult result = vkWaitSemaphores(device_.handle(), &info, UINT64_MAX);
     if (result != VK_SUCCESS) {
-      lucent::error("gpu", "the graphics card stopped answering in batch {}", batch->ticket);
+      report_loss(*batch);
     }
     const std::uint64_t ticket = batch->ticket;
     log_.add({.ready = batch->begun,

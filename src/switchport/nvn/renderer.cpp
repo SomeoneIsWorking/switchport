@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <format>
 
 namespace switchport::nvn {
 
@@ -39,13 +40,20 @@ constexpr std::array kGraphicsStages = {VK_SHADER_STAGE_VERTEX_BIT,
 } // namespace
 
 Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
-    : device_(device), layout_(device), pools_(device), stream_(device, timeline), pass_(stream_, images_),
-      images_(device,
-              stream_,
-              pools_,
-              [this] {
-                pass_.leave();
+    : device_(device), layout_(device), pools_(device),
+      stream_(device,
+              timeline,
+              [this](VkDeviceAddress address) {
+                const auto place = pools_.find(address);
+                return place ? std::format("{:#x} into a memory pool of {:#x} bytes", place->offset, place->pool->size)
+                             : std::string("in no memory pool");
               }),
+      pass_(stream_, images_), images_(device,
+                                       stream_,
+                                       pools_,
+                                       [this] {
+                                         pass_.leave();
+                                       }),
       shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_, trace_),
       transfers_(stream_, pools_, images_), probe_(stream_, images_) {}
 
@@ -315,6 +323,11 @@ void Renderer::bind_shaders(const std::array<Bindings::Set, kStages> &sets) {
     vkCmdBindShadersEXT(
         stream_.commands(), static_cast<std::uint32_t>(kGraphicsStages.size()), kGraphicsStages.data(), shaders.data());
     shaders_known_ = true;
+    for (std::size_t stage = 0; stage < kGraphicsStages.size(); ++stage) {
+      if (shaders.at(stage) != VK_NULL_HANDLE) {
+        stream_.note_shader(program_.at(stage)->hash);
+      }
+    }
   }
 }
 
@@ -549,6 +562,7 @@ void Renderer::dispatch(const Dispatch &command) {
   constexpr std::array<std::uint32_t, 2> kNumbers = {0, 1};
   const std::array<VkDeviceSize, 2> offsets = {support_set_, set.offset};
   bind_sets(VK_PIPELINE_BIND_POINT_COMPUTE, kNumbers, offsets);
+  stream_.note_shader(code->hash);
   constexpr VkShaderStageFlagBits kCompute = VK_SHADER_STAGE_COMPUTE_BIT;
   vkCmdBindShadersEXT(commands, 1, &kCompute, &set.variant->handle);
   if (arguments) {

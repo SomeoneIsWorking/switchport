@@ -97,7 +97,7 @@ Bindings::Bindings(const GpuDevice &device,
                    ShaderStore &shaders,
                    FrameTrace &trace)
     : device_(device), layout_(layout), stream_(stream), pools_(pools), images_(images), shaders_(shaders),
-      trace_(trace) {}
+      trace_(trace), samplers_(device), no_sampler_(samplers_.intern({})->handle) {}
 
 void Bindings::forget() {
   for (Stage &stage : stages_) {
@@ -450,6 +450,12 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
                               .data = {}};
   if (texture == nullptr || is_buffer != (texture->texture->shape.target == NVN_TEXTURE_TARGET_BUFFER)) {
     trace_.line("    {} {} is not bound", is_buffer ? "texels" : "texture", resource.binding);
+    // Of a texture with its sampler only the texture may be left out.
+    const VkDescriptorImageInfo nothing{
+        .sampler = no_sampler_, .imageView = VK_NULL_HANDLE, .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
+    if (!is_buffer) {
+      info.data.pCombinedImageSampler = &nothing;
+    }
     write(set, resource.binding, info);
     return;
   }
@@ -497,10 +503,10 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
     cached.texture = *texture;
     cached.sampler = sampler;
     cached.image = image.serial;
-    const VkDescriptorImageInfo combined{.sampler = sampler == nullptr ? VK_NULL_HANDLE : sampler->handle,
+    const VkDescriptorImageInfo combined{.sampler = sampler == nullptr ? no_sampler_ : sampler->handle,
                                          .imageView = images_.view(what, texture->view, ViewUse::Sampled).view,
                                          .imageLayout = VK_IMAGE_LAYOUT_GENERAL};
-    info.data.pCombinedImageSampler = sampler == nullptr ? nullptr : &combined;
+    info.data.pCombinedImageSampler = &combined;
     vkGetDescriptorEXT(device_.handle(), &info, bytes, cached.bytes.data());
   }
   std::memcpy(set + layout_.offset(resource.binding), cached.bytes.data(), bytes);

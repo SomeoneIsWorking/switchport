@@ -123,6 +123,9 @@ private:
   ImageStore &images_;
   ShaderStore &shaders_;
   FrameTrace &trace_;
+  SamplerStore samplers_;
+  /// Goes with a texture the program bound without one.
+  VkSampler no_sampler_;
   std::array<Stage, kStages> stages_{};
   std::array<NVNbufferRange, kVertexStreams> vertex_buffers_{};
   bool vertex_buffers_changed_ = true;

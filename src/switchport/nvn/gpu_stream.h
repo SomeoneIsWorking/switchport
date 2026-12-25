@@ -1,5 +1,6 @@
 #pragma once
 
+#include "switchport/nvn/device_fault.h"
 #include "switchport/nvn/gpu_device.h"
 #include "switchport/timeline/timeline.h"
 
@@ -57,7 +58,7 @@ struct PresentSync {
 /// one thread except the questions about finished tickets.
 class GpuStream {
 public:
-  GpuStream(const GpuDevice &device, Timeline &timeline);
+  GpuStream(const GpuDevice &device, Timeline &timeline, NameAddress name_address);
   ~GpuStream();
   GpuStream(const GpuStream &) = delete;
   GpuStream &operator=(const GpuStream &) = delete;
@@ -96,6 +97,16 @@ public:
   void note_work() {
     batch_->has_work = true;
   }
+  /// The batch uses this shader; its number goes into the report when the graphics card is lost in it.
+  void note_shader(std::uint64_t hash) {
+    batch_->shaders.push_back(hash);
+  }
+  /// The graphics card was lost and nothing is drawn any more.
+  [[nodiscard]] bool lost() const {
+    return lost_;
+  }
+  /// Goes on as when the driver reports the loss, for a maintainer to see what the port makes of it.
+  [[noreturn]] void lose();
 
   /// Sends the batch and starts the next.
   void submit(const PresentSync &present = {});
@@ -117,6 +128,7 @@ private:
     std::uint64_t begun = 0;
     std::uint64_t sent = 0;
     std::vector<std::function<void()>> actions;
+    std::vector<std::uint64_t> shaders;
     std::vector<GpuBuffer> transient;
     std::vector<GpuBuffer> descriptors;
     std::vector<GpuBuffer> readback;
@@ -126,8 +138,10 @@ private:
   void begin_batch();
   void watch();
   void finish(Batch &batch);
+  void report_loss(const Batch &batch);
 
   const GpuDevice &device_;
+  NameAddress name_address_;
   Timeline &log_;
   TransientArena transient_;
   TransientArena descriptors_;
@@ -137,6 +151,8 @@ private:
   std::unique_ptr<Batch> batch_;
   std::uint64_t ticket_ = 0;
 
+  std::atomic<bool> lost_ = false;
+  std::atomic<bool> loss_reported_ = false;
   std::atomic<std::uint64_t> finished_{0};
   mutable std::mutex mutex_;
   mutable std::condition_variable finished_changed_;

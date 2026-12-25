@@ -57,6 +57,10 @@ public:
   [[nodiscard]] SharedPages shared_pages() const {
     return shared_pages_;
   }
+  /// The driver can say why the graphics card was lost (VK_EXT_device_fault).
+  [[nodiscard]] bool explains_faults() const {
+    return explains_faults_;
+  }
   [[nodiscard]] std::uint32_t subgroup_size() const {
     return subgroup_size_;
   }
@@ -81,6 +85,7 @@ private:
   VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_{};
   std::uint32_t subgroup_size_ = 0;
   SharedPages shared_pages_ = SharedPages::Placed;
+  bool explains_faults_ = false;
 };
 
 /// A buffer the renderer owns, with its address and, when the CPU can write it, its mapping.

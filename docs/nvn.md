@@ -44,11 +44,20 @@ function working on the program's own NVN objects (`nvn/objects.h`).
   the end shows only what came last. `Driver::read_memory` returns the graphics card's memory.
 - `Options::shader_folder` keeps every shader as SPIR-V, named by hash and stage.
 
+## A lost graphics card
+
+- `GpuStream` reports a loss once: the batch, the shaders bound in it and what the driver knows (`nvn/device_fault.h`, VK_EXT_device_fault).
+  An address in that report is named by the memory pool it is in. `lost()` stays true, and later batches count as finished so that nobody
+  waits for them.
+- `Driver::stopped()` is true after a loss or an error in the renderer. The product then ends the program and tells the player.
+- `Driver::lose_card()` causes one for a test. The `batch` log channel names every batch with its shaders, to find a player's batch in a run here.
+
 ## Contracts
 
 - The renderer, its images and its stream belong to the render thread. Creating pools, textures, samplers and programs
   is safe from any guest thread.
 - Commands run in submission order on one queue, so `nvnQueueWaitSync` has nothing to do.
+- A texture without a sampler, or a slot without a texture, still gets a valid sampler in its descriptor: Vulkan lets only the texture be null.
 - Images stay in the general layout. A full barrier goes before every dispatch and transfer; the program's own barriers
   are put off to the next draw.
 - A lower-left window origin is drawn as is and turned over when shown.

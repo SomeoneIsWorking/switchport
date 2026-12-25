@@ -29,6 +29,7 @@ constexpr std::array kDeviceExtensions = {
 /// One of the two groups is needed, `SharedPages` says for what.
 constexpr std::array kPlacedPagesExtensions = {VK_KHR_MAP_MEMORY_2_EXTENSION_NAME,
                                                VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME};
+constexpr std::array kFaultExtensions = {VK_EXT_DEVICE_FAULT_EXTENSION_NAME};
 constexpr std::array kImportedPagesExtensions = {VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME};
 
 /// The optional features asked for, as one chain.
@@ -49,6 +50,7 @@ struct FeatureChain {
   VkPhysicalDeviceIndexTypeUint8FeaturesEXT small_indices{};
   VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisors{};
   VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed_maps{};
+  VkPhysicalDeviceFaultFeaturesEXT fault{};
 
   FeatureChain() {
     void **tail = &base.pNext;
@@ -71,13 +73,18 @@ struct FeatureChain {
     link(divisors, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT);
     link(small_indices, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES_EXT);
     link(placed_maps, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
+    link(fault, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT);
   }
   FeatureChain(const FeatureChain &) = delete;
   FeatureChain &operator=(const FeatureChain &) = delete;
 
-  /// A device opened without the extension must not be asked for its features; they are the chain's last.
-  void leave_out_placed_maps() {
-    small_indices.pNext = nullptr;
+  /// A device opened without an extension must not be asked for its features.
+  template <typename Structure> void leave_out(const Structure &structure) {
+    auto *before = reinterpret_cast<VkBaseOutStructure *>(&base);
+    while (before->pNext != reinterpret_cast<const VkBaseOutStructure *>(&structure)) {
+      before = before->pNext;
+    }
+    before->pNext = static_cast<VkBaseOutStructure *>(structure.pNext);
   }
 };
 
@@ -235,9 +242,16 @@ void GpuDevice::create_device() {
   } else if (has_all(found, kImportedPagesExtensions)) {
     shared_pages_ = SharedPages::Imported;
     extensions.insert(extensions.end(), kImportedPagesExtensions.begin(), kImportedPagesExtensions.end());
-    features.leave_out_placed_maps();
+    features.leave_out(features.placed_maps);
   } else {
     throw std::runtime_error("the graphics driver cannot share memory with the program: update it");
+  }
+  explains_faults_ = has_all(found, kFaultExtensions) && features.fault.deviceFault != VK_FALSE;
+  if (explains_faults_) {
+    extensions.insert(extensions.end(), kFaultExtensions.begin(), kFaultExtensions.end());
+    features.fault.deviceFaultVendorBinary = VK_FALSE;
+  } else {
+    features.leave_out(features.fault);
   }
   lucent::info("gpu", "the program's memory is {}", shared_pages_ == SharedPages::Placed ? "placed" : "imported");
   features.base.features.robustBufferAccess = VK_TRUE;

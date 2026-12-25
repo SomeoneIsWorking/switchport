@@ -47,6 +47,10 @@ public:
 
   /// Pictures of the program the port draws on.
   [[nodiscard]] RedrawnPictures &redrawn();
+  /// The graphics card was lost or the renderer failed, so nothing is drawn any more.
+  [[nodiscard]] bool stopped() const;
+  /// Loses the graphics card, for a maintainer to see what the port makes of it.
+  void lose_card();
   /// How many pictures the program presented.
   [[nodiscard]] std::uint64_t presented() const;
   /// The next picture the program presents.

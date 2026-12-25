@@ -88,6 +88,7 @@ void RenderThread::run() {
       job.run();
     } catch (const std::exception &error) {
       lucent::error("nvn", "the renderer stopped: {}", error.what());
+      failed_ = true;
       const std::lock_guard lock(mutex_);
       stopping_ = true;
       jobs_.clear();

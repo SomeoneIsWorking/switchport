@@ -49,6 +49,10 @@ public:
   void run_now(std::function<void()> job);
   /// Finishes the jobs posted so far and takes no more.
   void stop();
+  /// A job ended with an error, so no other is run.
+  [[nodiscard]] bool failed() const {
+    return failed_;
+  }
 
 private:
   void run();
@@ -63,6 +67,7 @@ private:
   Timeline &timeline_;
   std::deque<Job> jobs_;
   bool stopping_ = false;
+  std::atomic<bool> failed_ = false;
   std::thread thread_;
 };
 
