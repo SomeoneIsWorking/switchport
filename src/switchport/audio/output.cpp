@@ -47,7 +47,7 @@ void Output::push(std::span<const std::int16_t> samples) {
   const Clock::time_point now = Clock::now();
   const std::chrono::duration<double> late = now - played_until_;
   if (late.count() > 0) {
-    lucent::debug("audio", "the program's sound comes {:.1f} ms late", late.count() * 1000);
+    lucent::debug("sound", "the program's sound comes {:.1f} ms late", late.count() * 1000);
     if (recording_) {
       recording_->add_silence(static_cast<std::uint64_t>(late.count() * sample_rate_));
     }

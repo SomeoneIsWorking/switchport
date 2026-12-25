@@ -2,7 +2,6 @@
 
 #include <lucent/log.h>
 
-#include <algorithm>
 #include <array>
 #include <string>
 #include <vector>
@@ -47,27 +46,50 @@ Recording::Recording(const std::filesystem::path &folder, std::uint32_t sample_r
   if (!file_) {
     lucent::warn("audio", "the sound cannot be recorded in {}", folder.string());
   }
-  write_header();
+  thread_ = std::thread([this] {
+    run();
+  });
+}
+
+Recording::~Recording() {
+  {
+    const std::lock_guard lock(mutex_);
+    stopping_ = true;
+  }
+  changed_.notify_one();
+  thread_.join();
 }
 
 void Recording::add(std::span<const std::int16_t> samples) {
-  write(samples);
-  write_header();
+  {
+    const std::lock_guard lock(mutex_);
+    waiting_.insert(waiting_.end(), samples.begin(), samples.end());
+  }
+  changed_.notify_one();
 }
 
 void Recording::add_silence(std::uint64_t length) {
-  const std::vector<std::int16_t> second(std::size_t{sample_rate_} * channels_);
-  for (std::uint64_t left = length * channels_; left > 0;) {
-    const auto part = std::min<std::uint64_t>(left, second.size());
-    write(std::span(second).first(part));
-    left -= part;
-  }
-  write_header();
+  const std::lock_guard lock(mutex_);
+  waiting_.resize(waiting_.size() + length * channels_);
 }
 
-void Recording::write(std::span<const std::int16_t> samples) {
-  file_.write(reinterpret_cast<const char *>(samples.data()), static_cast<std::streamsize>(samples.size_bytes()));
-  bytes_ += static_cast<std::uint32_t>(samples.size_bytes());
+void Recording::run() {
+  write_header();
+  std::vector<std::int16_t> samples;
+  std::unique_lock lock(mutex_);
+  while (!stopping_ || !waiting_.empty()) {
+    changed_.wait(lock, [this] {
+      return stopping_ || !waiting_.empty();
+    });
+    samples.clear();
+    samples.swap(waiting_);
+    lock.unlock();
+    const std::span<const std::int16_t> all(samples);
+    file_.write(reinterpret_cast<const char *>(all.data()), static_cast<std::streamsize>(all.size_bytes()));
+    bytes_ += static_cast<std::uint32_t>(all.size_bytes());
+    write_header();
+    lock.lock();
+  }
 }
 
 void Recording::write_header() {
