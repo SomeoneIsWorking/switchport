@@ -19,3 +19,7 @@ Reported from a title on Windows with an NVIDIA card. Two faults of switchport's
 
 Whether the first one is what lost the card is not known; shaders that broke rules, corrected in 6f49d1b, are the likelier cause: the first batch with any
 shader is the one it was lost in. `switchport_lost_device_test` loses a card while sending and while waiting.
+
+A player's log (sparks-of-hope issue 0020) ends at refused work while earlier work was unfinished. The loss was then left to the wait for that
+earlier work, which Vulkan lets succeed, so the log could stay without an account. Every loss is now reported where it is first seen, with all
+unfinished batches (`switchport_lost_device_test`).

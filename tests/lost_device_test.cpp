@@ -1,11 +1,18 @@
-// Loses the graphics card in two ways, as a driver reports it: when work is sent, and while work sent before is waited
-// for. The stream has to say so once, stay usable for those who wait and end without the card.
+// Loses the graphics card as a driver reports it: when work is sent, also with earlier work unfinished whose wait then
+// succeeds, and while work sent before is waited for. The stream has to say so once, stay usable for those who wait and
+// end without the card.
 
 #include "switchport/nvn/gpu_stream.h"
 
+#include <lucent/log.h>
+
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -14,6 +21,8 @@ namespace switchport::nvn {
 namespace {
 
 constexpr std::chrono::seconds kLongEnough{5};
+
+std::atomic<bool> wait_ends = false;
 
 VKAPI_ATTR VkResult VKAPI_CALL refuse_work(VkQueue /*queue*/,
                                            std::uint32_t /*count*/,
@@ -26,6 +35,14 @@ VKAPI_ATTR VkResult VKAPI_CALL refuse_wait(VkDevice /*device*/,
                                            const VkSemaphoreWaitInfo * /*what*/,
                                            std::uint64_t /*timeout*/) {
   return VK_ERROR_DEVICE_LOST;
+}
+
+/// Vulkan lets a wait succeed after a loss.
+VKAPI_ATTR VkResult VKAPI_CALL wait_late(VkDevice /*device*/,
+                                         const VkSemaphoreWaitInfo * /*what*/,
+                                         std::uint64_t /*timeout*/) {
+  wait_ends.wait(false);
+  return VK_SUCCESS;
 }
 
 std::string name_nothing(VkDeviceAddress /*address*/) {
@@ -54,6 +71,41 @@ bool lost_when_sending(const GpuDevice &device) {
   return holds(answered && ended && stream.lost(), "a loss while sending work ends the renderer and is known");
 }
 
+bool lost_with_work_unfinished(const GpuDevice &device, const std::string &log_file) {
+  lucent::set_log_outputs({.file = log_file});
+  const auto real_wait = std::exchange(vkWaitSemaphores, &wait_late);
+  const auto real_submit = vkQueueSubmit2;
+  {
+    Timeline timeline;
+    GpuStream stream(device, timeline, name_nothing);
+    stream.note_shader(0xAAAA);
+    stream.submit();
+    stream.note_shader(0xBBBB);
+    vkQueueSubmit2 = &refuse_work;
+    try {
+      stream.submit();
+    } catch (const std::runtime_error &) {
+      std::printf("the second batch is refused\n");
+    }
+    vkQueueSubmit2 = real_submit;
+    device.wait_idle();
+    wait_ends = true;
+    wait_ends.notify_all();
+  }
+  vkWaitSemaphores = real_wait;
+  lucent::set_log_outputs({});
+  std::ifstream file(log_file);
+  const std::string log{std::istreambuf_iterator<char>(file), {}};
+  file.close();
+  std::filesystem::remove(log_file);
+  const auto says = [&log](const char *words) {
+    return log.find(words) != std::string::npos;
+  };
+  return holds(says("batch 1 is not finished") && says("aaaa") && says("batch 2 was refused") && says("bbbb") &&
+                   says("driver"),
+               "a loss with work unfinished is in the log with that work");
+}
+
 bool lost_while_waiting(const GpuDevice &device) {
   const auto real = std::exchange(vkWaitSemaphores, &refuse_wait);
   bool known = false;
@@ -72,13 +124,14 @@ bool lost_while_waiting(const GpuDevice &device) {
 
 } // namespace switchport::nvn
 
-int main() {
+int main(int /*count*/, char **arguments) {
   constexpr std::array kExtensions = {VK_KHR_SURFACE_EXTENSION_NAME};
   try {
     const switchport::nvn::GpuDevice device(kExtensions);
     const bool sending = switchport::nvn::lost_when_sending(device);
+    const bool unfinished = switchport::nvn::lost_with_work_unfinished(device, std::string(arguments[0]) + ".log");
     const bool waiting = switchport::nvn::lost_while_waiting(device);
-    return sending && waiting ? 0 : 1;
+    return sending && unfinished && waiting ? 0 : 1;
   } catch (const std::exception &error) {
     std::printf("no graphics card to test with: %s\n", error.what());
     return 1;

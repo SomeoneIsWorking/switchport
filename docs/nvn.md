@@ -46,7 +46,7 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 
 ## A lost graphics card
 
-- `GpuStream` reports a loss once: the batch, the shaders bound in it and what the driver knows (`nvn/device_fault.h`, VK_EXT_device_fault).
+- `GpuStream` reports a loss once: every batch not finished then, the shaders bound in each and what the driver knows (`nvn/device_fault.h`, VK_EXT_device_fault).
   An address in that report is named by the memory pool it is in. `lost()` stays true, and later batches count as finished so that nobody
   waits for them.
 - `Driver::stopped()` is true after a loss or an error in the renderer. The product then ends the program and tells the player.

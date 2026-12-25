@@ -138,7 +138,8 @@ private:
   void begin_batch();
   void watch();
   void finish(Batch &batch);
-  void report_loss(const Batch &batch);
+  /// Logs every unfinished batch and the driver's account, once. `refused` is one that could not be sent, or null.
+  void report_loss(const Batch *refused);
 
   const GpuDevice &device_;
   NameAddress name_address_;

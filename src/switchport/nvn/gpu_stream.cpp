@@ -258,24 +258,25 @@ void GpuStream::finish(Batch &batch) {
 }
 
 void GpuStream::lose() {
-  // The batch it was lost in may be one sent before, whose loss `watch` reports.
-  bool waiting = false;
-  {
-    const std::lock_guard lock(mutex_);
-    waiting = finished_ + 1 < batch_->ticket;
-  }
-  if (!waiting) {
-    report_loss(*batch_);
-  }
+  report_loss(batch_.get());
   lost_ = true;
   throw std::runtime_error("the graphics card is lost");
 }
 
-void GpuStream::report_loss(const Batch &batch) {
+void GpuStream::report_loss(const Batch *refused) {
   if (loss_reported_.exchange(true)) {
     return;
   }
-  lucent::error("gpu", "the graphics card stopped answering in batch {}, shaders{}", batch.ticket, list(batch.shaders));
+  lucent::error("gpu", "the graphics card stopped answering");
+  {
+    const std::lock_guard lock(mutex_);
+    for (const auto &batch : sent_) {
+      lucent::error("gpu", "batch {} is not finished, shaders{}", batch->ticket, list(batch->shaders));
+    }
+  }
+  if (refused != nullptr) {
+    lucent::error("gpu", "batch {} was refused, shaders{}", refused->ticket, list(refused->shaders));
+  }
   for (const std::string &line : explain_fault(device_, name_address_)) {
     lucent::error("gpu", "{}", line);
   }
@@ -284,7 +285,7 @@ void GpuStream::report_loss(const Batch &batch) {
 
 void GpuStream::watch() {
   while (true) {
-    std::unique_ptr<Batch> batch;
+    std::uint64_t ticket = 0;
     {
       std::unique_lock lock(mutex_);
       sent_changed_.wait(lock, [this] {
@@ -293,20 +294,24 @@ void GpuStream::watch() {
       if (sent_.empty()) {
         return;
       }
-      batch = std::move(sent_.front());
-      sent_.pop_front();
+      ticket = sent_.front()->ticket;
     }
     const VkSemaphoreWaitInfo info{.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO,
                                    .pNext = nullptr,
                                    .flags = 0,
                                    .semaphoreCount = 1,
                                    .pSemaphores = &timeline_,
-                                   .pValues = &batch->ticket};
+                                   .pValues = &ticket};
     const VkResult result = vkWaitSemaphores(device_.handle(), &info, UINT64_MAX);
     if (result != VK_SUCCESS) {
-      report_loss(*batch);
+      report_loss(nullptr);
     }
-    const std::uint64_t ticket = batch->ticket;
+    std::unique_ptr<Batch> batch;
+    {
+      const std::lock_guard lock(mutex_);
+      batch = std::move(sent_.front());
+      sent_.pop_front();
+    }
     log_.add({.ready = batch->begun,
               .begin = batch->sent,
               .end = cpu::system_tick(),
