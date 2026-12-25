@@ -335,7 +335,7 @@ void ImageStore::make_storage(TextureInfo &texture, Image *&image) {
                    regions.data());
     full_barrier(commands);
     stream_.note_work();
-    next.used = stream_.ticket();
+    old.used = next.used = stream_.ticket();
     next.in_main = true;
   }
   next.textures = std::exchange(old.textures, {});
