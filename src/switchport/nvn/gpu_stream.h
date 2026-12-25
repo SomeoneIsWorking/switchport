@@ -135,6 +135,11 @@ private:
     std::vector<GpuBuffer> scratch;
   };
 
+  struct FinishedBatch {
+    std::uint64_t ticket = 0;
+    std::vector<std::uint64_t> shaders;
+  };
+
   void begin_batch();
   void watch();
   void finish(Batch &batch);
@@ -159,6 +164,8 @@ private:
   mutable std::condition_variable finished_changed_;
   std::condition_variable sent_changed_;
   std::deque<std::unique_ptr<Batch>> sent_;
+  /// The last ones, oldest first: a driver may call a batch finished that lost the card.
+  std::deque<FinishedBatch> recent_;
   std::vector<std::unique_ptr<Batch>> free_;
   bool stopping_ = false;
   std::thread watcher_;

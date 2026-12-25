@@ -24,8 +24,9 @@ A player's log (sparks-of-hope issue 0020) ends at refused work while earlier wo
 earlier work, which Vulkan lets succeed, so the log could stay without an account. Every loss is now reported where it is first seen, with all
 unfinished batches (`switchport_lost_device_test`).
 
-A batch's shaders do not name the cause when the driver's own memory is at fault, so there are two more accounts (sparks-of-hope issue 0020):
+A batch's shaders do not name the cause when the driver's own memory is at fault, so there are three more accounts (sparks-of-hope issue 0020):
 
+- The last batches that count as finished are listed too: Vulkan lets the wait for the one that lost the card succeed.
 - An address in the driver's report is looked up among the images too, freed ones included, and by its lower 32 bits (`ImageAddresses`). Images that
   shaders write are listed with their addresses.
 - After the game is gone `explain_lost_card` opens the card anew. It writes a buffer, writes a small 3D image and draws, each by itself. Then it makes the

@@ -15,6 +15,8 @@ namespace switchport::nvn {
 
 namespace {
 
+/// Batches of about three pictures.
+constexpr std::size_t kRecentBatches = 12;
 constexpr std::uint64_t kTransientChunk = 16ULL << 20;
 constexpr std::uint64_t kDescriptorChunk = 8ULL << 20;
 constexpr std::uint64_t kReadbackChunk = 4ULL << 20;
@@ -270,6 +272,9 @@ void GpuStream::report_loss(const Batch *refused) {
   lucent::error("gpu", "the graphics card stopped answering");
   {
     const std::lock_guard lock(mutex_);
+    for (const FinishedBatch &batch : recent_) {
+      lucent::error("gpu", "batch {} counts as finished, shaders{}", batch.ticket, list(batch.shaders));
+    }
     for (const auto &batch : sent_) {
       lucent::error("gpu", "batch {} is not finished, shaders{}", batch->ticket, list(batch->shaders));
     }
@@ -311,6 +316,10 @@ void GpuStream::watch() {
       const std::lock_guard lock(mutex_);
       batch = std::move(sent_.front());
       sent_.pop_front();
+      recent_.push_back({.ticket = batch->ticket, .shaders = batch->shaders});
+      if (recent_.size() > kRecentBatches) {
+        recent_.pop_front();
+      }
     }
     log_.add({.ready = batch->begun,
               .begin = batch->sent,
