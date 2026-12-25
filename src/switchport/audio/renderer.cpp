@@ -31,7 +31,7 @@ constexpr std::uint32_t kReportsFrames = 5;
 constexpr std::uint32_t kMixesWithHeader = 7;
 constexpr std::uint32_t kLongEffectStatus = 9;
 
-enum PoolState : std::uint32_t { kRequestDetach = 2, kDetached = 3, kRequestAttach = 4, kAttached = 5 };
+enum PoolState : std::uint8_t { kRequestDetach = 2, kDetached = 3, kRequestAttach = 4, kAttached = 5 };
 enum SinkType : std::uint8_t { kDeviceSink = 1 };
 
 template <typename Value> Value at(std::span<const std::uint8_t> data, std::size_t offset) {
@@ -109,7 +109,7 @@ private:
 };
 
 Renderer::Renderer(const RendererParameters &parameters, const OutputOptions &output, std::function<void()> frame_done)
-    : parameters_(parameters), revision_((parameters.revision >> 24) - '0'), frame_done_(std::move(frame_done)),
+    : parameters_(parameters), revision_((parameters.revision >> 24U) - '0'), frame_done_(std::move(frame_done)),
       output_(parameters.sample_rate, kStereo, output), resources_(parameters.voices), voices_(parameters.voices),
       mixes_(parameters.submixes + 1), sinks_(parameters.sinks), samples_(parameters.sample_count),
       finished_(std::size_t{parameters.sample_count} * kStereo), thread_([this] {
@@ -165,9 +165,9 @@ void Renderer::update_voice(Voice &voice, std::span<const std::uint8_t> data) {
                                      coefficients == 0 ? 0
                                                        : at<std::uint64_t>(data, 80 + shift) / sizeof(std::int16_t)};
   voice.mix = at<std::int32_t>(data, 88 + shift);
-  const auto decoding = at<std::uint16_t>(data, 348 + shift);
-  voice.source.restarts_count_on_loop = (decoding & 1) != 0;
-  voice.source.rate = (decoding & 2) != 0 ? 1.0F
+  const std::uint32_t decoding = at<std::uint16_t>(data, 348 + shift);
+  voice.source.restarts_count_on_loop = (decoding & 1U) != 0;
+  voice.source.rate = (decoding & 2U) != 0 ? 1.0F
                                           : static_cast<float>(voice.sample_rate) /
                                                 static_cast<float>(parameters_.sample_rate) * voice.pitch;
 

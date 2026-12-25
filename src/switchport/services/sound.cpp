@@ -283,8 +283,8 @@ public:
       return kSuccess;
     };
     const auto open_output = [output](ipc::Request &request) {
-      enum Format : std::uint32_t { kPcm16 = 2 };
-      enum State : std::uint32_t { kStopped = 1 };
+      constexpr std::uint32_t kPcm16 = 2;
+      constexpr std::uint32_t kStopped = 1;
       (void)request.in<std::uint32_t>();
       const auto wanted = request.in<std::uint16_t>();
       const std::uint32_t channels = wanted == 0 ? kStereo : wanted;
