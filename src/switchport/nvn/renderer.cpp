@@ -37,6 +37,11 @@ constexpr std::array kGraphicsStages = {VK_SHADER_STAGE_VERTEX_BIT,
                                         VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,
                                         VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT};
 
+/// From one draw's arguments to the next. The console takes 0 for arguments without a gap, which Vulkan forbids.
+std::uint32_t distance(std::uint32_t stride, std::size_t packed) {
+  return stride == 0 ? static_cast<std::uint32_t>(packed) : stride;
+}
+
 } // namespace
 
 Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
@@ -499,15 +504,25 @@ void Renderer::draw(const DrawIndirect &command) {
   const VkBuffer buffer = arguments->pool->buffer();
   if (command.index_type == Draw::kNoIndices) {
     if (count) {
-      vkCmdDrawIndirectCount(
-          commands, buffer, arguments->offset, count->pool->buffer(), count->offset, command.max_draws, command.stride);
+      vkCmdDrawIndirectCount(commands,
+                             buffer,
+                             arguments->offset,
+                             count->pool->buffer(),
+                             count->offset,
+                             command.max_draws,
+                             distance(command.stride, sizeof(VkDrawIndirectCommand)));
     } else {
       vkCmdDrawIndirect(commands, buffer, arguments->offset, 1, 0);
     }
   } else if (bind_indices(command.indices, command.index_type)) {
     if (count) {
-      vkCmdDrawIndexedIndirectCount(
-          commands, buffer, arguments->offset, count->pool->buffer(), count->offset, command.max_draws, command.stride);
+      vkCmdDrawIndexedIndirectCount(commands,
+                                    buffer,
+                                    arguments->offset,
+                                    count->pool->buffer(),
+                                    count->offset,
+                                    command.max_draws,
+                                    distance(command.stride, sizeof(VkDrawIndexedIndirectCommand)));
     } else {
       vkCmdDrawIndexedIndirect(commands, buffer, arguments->offset, 1, 0);
     }
