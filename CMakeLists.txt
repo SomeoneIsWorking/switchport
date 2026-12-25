@@ -103,6 +103,10 @@ target_compile_options(switchport_tests PRIVATE -Wall -Wextra -Wpedantic -Werror
 target_include_directories(switchport_tests SYSTEM PRIVATE external/nvn)
 target_link_libraries(switchport_tests PRIVATE switchport)
 add_test(NAME switchport_tests COMMAND switchport_tests)
+add_executable(switchport_sound_test EXCLUDE_FROM_ALL tests/sound_output_test.cpp)
+target_compile_options(switchport_sound_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(switchport_sound_test PRIVATE switchport SDL3::SDL3)
+add_test(NAME switchport_sound_test COMMAND switchport_sound_test ${CMAKE_CURRENT_BINARY_DIR})
 
 foreach(tool replay_translation merge_history)
   add_executable(switchport_${tool} EXCLUDE_FROM_ALL tools/${tool}.cpp)

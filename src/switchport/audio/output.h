@@ -31,7 +31,10 @@ public:
   void push(std::span<const std::int16_t> samples);
 
 private:
-  static constexpr std::chrono::milliseconds kQueued{20};
+  /// Kept beside what the device takes at once, for the time until the next look.
+  static constexpr std::chrono::milliseconds kSpare{10};
+
+  [[nodiscard]] std::chrono::nanoseconds taken_at_once() const;
 
   struct CloseStream {
     void operator()(SDL_AudioStream *stream) const;
