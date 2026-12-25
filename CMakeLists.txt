@@ -14,7 +14,7 @@ if(NOT TARGET lucent::lucent)
     include(FetchContent)
     FetchContent_Declare(lucent
       GIT_REPOSITORY https://github.com/SomeoneIsWorking/lucent.git
-      GIT_TAG fb9066ce3d151653c7a25379f2f4ae5ba1eff403)
+      GIT_TAG 5981606a632a8fc4baea89eb0b600986e07dbca3)
     FetchContent_MakeAvailable(lucent)
   endif()
 endif()
