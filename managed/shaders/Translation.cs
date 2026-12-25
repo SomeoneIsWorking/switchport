@@ -233,6 +233,8 @@ internal sealed unsafe class RequestAccessor(TranslationRequest* request) : IGpu
     public bool QueryHostReducedPrecision() => false;
     public int QueryHostGatherBiasPrecision() => request->GatherBiasBits;
     public int QueryHostStorageBufferOffsetAlignment() => request->StorageOffsetAlignment;
+    // A buffer is bound at the card's alignment below its address. Guest addresses are multiples of 4 at least.
+    public bool QueryHasUnalignedStorageBuffer() => request->StorageOffsetAlignment > 4;
     public int QueryHostSubgroupSize() => request->SubgroupSize;
     public bool QueryHostSupportsFragmentShaderInterlock() => Has(HostFeatures.FragmentInterlock);
     public bool QueryHostSupportsShaderBarrierDivergence() => Has(HostFeatures.BarrierDivergence);
