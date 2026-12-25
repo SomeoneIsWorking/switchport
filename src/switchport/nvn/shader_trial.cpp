@@ -218,8 +218,8 @@ private:
   }
 
   void make_images() {
-    constexpr VkImageUsageFlags kCopied =
-        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    constexpr VkImageUsageFlags kCopied = VkImageUsageFlags{VK_IMAGE_USAGE_TRANSFER_SRC_BIT} |
+                                          VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     constexpr VkImageCreateFlags kFlags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
     picture_ = make_image(VK_IMAGE_TYPE_2D,
                           kPictureFormat,
