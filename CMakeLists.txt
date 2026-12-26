@@ -131,6 +131,12 @@ target_compile_options(switchport_texture_view_test PRIVATE -Wall -Wextra -Wpeda
 target_include_directories(switchport_texture_view_test SYSTEM PRIVATE external/nvn)
 target_link_libraries(switchport_texture_view_test PRIVATE switchport)
 add_test(NAME switchport_texture_view_test COMMAND switchport_texture_view_test)
+add_executable(switchport_shared_images_test EXCLUDE_FROM_ALL tests/shared_images_test.cpp)
+target_compile_options(switchport_shared_images_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_include_directories(switchport_shared_images_test SYSTEM PRIVATE external/nvn external/volk external/vma/include)
+target_compile_definitions(switchport_shared_images_test PRIVATE VK_NO_PROTOTYPES)
+target_link_libraries(switchport_shared_images_test PRIVATE switchport)
+add_test(NAME switchport_shared_images_test COMMAND switchport_shared_images_test)
 
 foreach(tool replay_translation merge_history try_card)
   add_executable(switchport_${tool} EXCLUDE_FROM_ALL tools/${tool}.cpp)

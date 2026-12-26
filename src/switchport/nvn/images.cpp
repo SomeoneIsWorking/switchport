@@ -131,6 +131,9 @@ ImageStore::~ImageStore() {
   for (const auto &[storage, image] : images_) {
     destroy(*image);
   }
+  for (const auto &image : replaced_) {
+    destroy(*image);
+  }
 }
 
 TextureInfo *ImageStore::intern(
@@ -358,6 +361,16 @@ void ImageStore::make_storage(TextureInfo &texture, Image *&image) {
       target = &next;
     }
   }
+  retire(old);
+}
+
+void ImageStore::retire(const Image &image) {
+  const auto [first, last] = images_.equal_range(image.storage);
+  const auto at = std::find_if(first, last, [&image](const auto &each) {
+    return each.second.get() == &image;
+  });
+  replaced_.push_back(std::move(at->second));
+  images_.erase(at);
 }
 
 void ImageStore::destroy(Image &image) {
@@ -805,8 +818,7 @@ void ImageStore::next_frame() {
     const bool gone = std::ranges::all_of(image.textures, [](const TextureInfo *texture) {
       return texture->pool.load() == nullptr;
     });
-    const std::uint64_t idle = image.textures.empty() ? 0 : kIdleBatches;
-    if (gone && image.used + idle < stream_.ticket() && std::max(image.used, image.returning) <= finished) {
+    if (gone && image.used + kIdleBatches < stream_.ticket() && std::max(image.used, image.returning) <= finished) {
       for (TextureInfo *texture : image.textures) {
         texture->image = nullptr;
       }
@@ -816,6 +828,13 @@ void ImageStore::next_frame() {
       ++at;
     }
   }
+  std::erase_if(replaced_, [this, finished](const std::unique_ptr<Image> &image) {
+    if (std::max(image->used, image->returning) > finished) {
+      return false;
+    }
+    destroy(*image);
+    return true;
+  });
 }
 
 } // namespace switchport::nvn

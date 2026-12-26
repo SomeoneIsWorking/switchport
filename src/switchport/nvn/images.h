@@ -180,6 +180,8 @@ private:
   Image *find_shared(const TextureInfo &texture) const;
   Image &create(TextureInfo &texture, bool as_storage);
   void make_storage(TextureInfo &texture, Image *&image);
+  /// Takes an image without textures out of those a texture can find.
+  void retire(const Image &image);
   void destroy(Image &image);
   /// The program may have written the storage since `image` last looked at it. Counts as a look.
   bool may_differ(const Pool &pool, const TextureInfo &texture, Image &image) const;
@@ -207,6 +209,8 @@ private:
   std::multimap<std::uint64_t, TextureInfo *> by_storage_;
 
   std::multimap<std::uint64_t, std::unique_ptr<Image>> images_;
+  /// Images whose textures got another one; the graphics card may still use them.
+  std::vector<std::unique_ptr<Image>> replaced_;
   std::vector<std::pair<TextureInfo *, Image *>> to_write_back_;
   std::uint64_t image_bytes_ = 0;
   std::uint64_t frame_ = 1;
