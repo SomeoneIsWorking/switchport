@@ -33,7 +33,7 @@ constexpr std::size_t kMakers = 4;
 class OpenedCard final : public TrialCard {
 public:
   explicit OpenedCard(std::span<const RecordedShader> shaders) : shaders_(shaders) {
-    if (device_.shader_use() != ShaderUse::Objects) {
+    if (uses_pipelines(device_.shader_use())) {
       throw std::runtime_error("its driver has no shader objects");
     }
     bench_ = std::make_unique<TrialBench>(device_, layout_);

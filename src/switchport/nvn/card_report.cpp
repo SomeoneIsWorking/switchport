@@ -20,6 +20,8 @@ std::string_view title_of(ShaderUse way) {
   switch (way) {
   case ShaderUse::Objects:
     return "Shader objects and descriptor buffers";
+  case ShaderUse::ObjectsAndSets:
+    return "Shader objects and descriptor sets";
   case ShaderUse::Pipelines:
     return "Pipelines and descriptor sets";
   default:
@@ -58,10 +60,9 @@ void describe(const GpuDevice &device, const Line &line) {
   }
 }
 
-bool has_objects(const GpuDevice &device) {
-  return std::ranges::all_of(device.extensions(), [](const DriverExtension &extension) {
-    return extension.present || (extension.name != VK_EXT_SHADER_OBJECT_EXTENSION_NAME &&
-                                 extension.name != VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
+bool has(const GpuDevice &device, std::string_view name) {
+  return std::ranges::any_of(device.extensions(), [name](const DriverExtension &extension) {
+    return extension.present && extension.name == name;
   });
 }
 
@@ -118,19 +119,23 @@ void guarded(ShaderUse way, const Line &line, const std::function<void()> &trial
 
 void report_card(const Line &line) {
   bool objects = false;
+  bool descriptor_buffers = false;
   guarded(ShaderUse::Pipelines, line, [&] {
     const GpuDevice device({}, ShaderUse::Pipelines, DriverNeeds::Trial);
     describe(device, line);
-    objects = has_objects(device);
+    objects = has(device, VK_EXT_SHADER_OBJECT_EXTENSION_NAME);
+    descriptor_buffers = has(device, VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
     try_way(device, line);
   });
-  if (!objects) {
-    line(std::format("RESULT {}: not possible, the driver lacks them", title_of(ShaderUse::Objects)));
-  } else {
-    guarded(ShaderUse::Objects, line, [&] {
-      const GpuDevice device({}, ShaderUse::Objects, DriverNeeds::Trial);
-      if (device.shader_use() != ShaderUse::Objects) {
-        line(std::format("RESULT {}: not possible, the driver has them switched off", title_of(ShaderUse::Objects)));
+  for (const ShaderUse way : {ShaderUse::ObjectsAndSets, ShaderUse::Objects}) {
+    if (!objects || (uses_descriptor_buffers(way) && !descriptor_buffers)) {
+      line(std::format("RESULT {}: not possible, the driver lacks them", title_of(way)));
+      continue;
+    }
+    guarded(way, line, [&] {
+      const GpuDevice device({}, way, DriverNeeds::Trial);
+      if (device.shader_use() != way) {
+        line(std::format("RESULT {}: not possible, the driver has them switched off", title_of(way)));
         return;
       }
       try_way(device, line);

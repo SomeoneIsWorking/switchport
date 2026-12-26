@@ -40,4 +40,4 @@ A batch's shaders do not name the cause when the driver's own memory is at fault
   answers put in by the test only, since AMD's driver lacks it (`switchport_lost_device_test`).
 
 2026-12-26: a player's tests on a GeForce RTX 3080, driver 621.47 (sparks-of-hope issue 0014, found by GitHub user Lexyana82), show a driver fault with shader objects and descriptor buffers
-together: a uniform texel buffer read in a vertex shader gives zeros. Either one alone works. It explains a missing picture. That it also loses the card is likely and not proven.
+together: a uniform texel buffer read in a vertex shader gives zeros. Either one alone works. It explains a missing picture. Since then `Objects` never uses that pair on NVIDIA's driver (docs/nvn.md, Four ways to the driver). That it also loses the card is likely and not proven.

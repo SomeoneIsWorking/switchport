@@ -1,6 +1,7 @@
 #pragma once
 
 #include "switchport/nvn/descriptor_layout.h"
+#include "switchport/nvn/descriptor_sets.h"
 #include "switchport/nvn/gpu_device.h"
 
 #include <cstdint>
@@ -8,7 +9,10 @@
 
 namespace switchport::nvn {
 
-/// The trial's shaders and what they read, handed to the driver in one of the two ways of `ShaderUse`.
+class TrialShaders;
+class TrialSets;
+
+/// The trial's shaders and what they read, handed to the driver in the way of `ShaderUse` the device was opened for.
 class TrialWay {
 public:
   static constexpr VkFormat kPictureFormat = VK_FORMAT_R8G8B8A8_UNORM;
@@ -18,24 +22,21 @@ public:
   /// The two sets of descriptors: the card's own memory, and memory shared with the program.
   enum class Set : std::uint8_t { Own, Shared };
 
-  TrialWay() = default;
-  virtual ~TrialWay() = default;
+  TrialWay(const GpuDevice &device, const DescriptorLayout &layout);
+  ~TrialWay();
   TrialWay(const TrialWay &) = delete;
   TrialWay &operator=(const TrialWay &) = delete;
 
-  virtual void buffer(Set set,
-                      std::uint32_t binding,
-                      VkBuffer buffer,
-                      VkDeviceAddress address,
-                      VkDeviceSize offset,
-                      VkDeviceSize bytes) = 0;
-  virtual void image(Set set, std::uint32_t binding, VkImageView view) = 0;
+  void buffer(Set set, std::uint32_t binding, const BufferPlace &place);
+  void image(Set set, std::uint32_t binding, VkImageView view);
 
-  virtual void dispatch(VkCommandBuffer commands, Compute shader, Set set) = 0;
+  void dispatch(VkCommandBuffer commands, Compute shader, Set set) const;
   /// A triangle over the whole picture, with a color from the own set.
-  virtual void draw(VkCommandBuffer commands) = 0;
-};
+  void draw(VkCommandBuffer commands) const;
 
-[[nodiscard]] std::unique_ptr<TrialWay> make_trial_way(const GpuDevice &device, const DescriptorLayout &layout);
+private:
+  std::unique_ptr<TrialShaders> shaders_;
+  std::unique_ptr<TrialSets> sets_;
+};
 
 } // namespace switchport::nvn

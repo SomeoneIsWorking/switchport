@@ -43,21 +43,26 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 - A port can draw on ASTC pictures it knows by content (`nvn/redrawn_pictures.h`). Their format is then always decoded, and
   `redraw()` uploads them again from the program's memory, so a change shows while the program runs.
 
-## Three ways to the driver
+## Four ways to the driver
 
-`ShaderUse` says how the card is used. `GpuDevice` opens it for one of the three, and nothing of the others is switched on.
+`ShaderUse` says how the card is used. `GpuDevice` opens it for one of the four, and nothing of the others is switched on.
 
-| | Objects | Pipelines | Plain |
-|---|---|---|---|
-| Shaders | `VkShaderEXT`, compiled in the background as soon as they are known | modules; `Pipelines` compiles a pipeline at its first draw | as Pipelines |
-| What they read | bytes in a buffer | sets from pools, `DescriptorSets` hides the difference | as Pipelines |
-| Drawing state | set while drawing | set while drawing | `FixedState` is part of the pipeline, the rest is set while drawing |
-| The program's memory | shared | shared | copied |
-| Used for | every driver but NVIDIA's | NVIDIA's, see below | drivers without what the others need |
+| | Objects | ObjectsAndSets | Pipelines | Plain |
+|---|---|---|---|---|
+| Name | `objects` | `objects-sets` | `pipelines` | `plain` |
+| Shaders | `VkShaderEXT`, compiled in the background as soon as they are known | as Objects | modules; `Pipelines` compiles a pipeline at its first draw | as Pipelines |
+| What they read | bytes in a buffer; `DescriptorSets` hides the difference | sets from pools | sets from pools | as Pipelines |
+| Drawing state | set while drawing | set while drawing | set while drawing | `FixedState` is part of the pipeline, the rest is set while drawing |
+| The program's memory | shared | shared | shared | copied |
+| Used for | every driver but NVIDIA's | NVIDIA's when objects are asked for | NVIDIA's, see below | drivers without what the others need |
 
 NVIDIA's driver (seen with 621.47) gives a vertex shader zeros from a uniform texel buffer when shader objects and descriptor buffers are used together, and
 only then. Found by GitHub user Lexyana82 on a GeForce RTX 3080, in the port and in a small program of their own; NVIDIA's forum has it for another card (thread 392275). With the pair,
-cards were also lost on Windows, probably for the same reason.
+cards were also lost on Windows, probably for the same reason. So the renderer never opens such a card for that pair: `Objects` becomes `ObjectsAndSets` there. Only `card_report` still tries the
+pair, to find out what a driver does with it.
+
+`ObjectsAndSets` has not run on an NVIDIA card in this form. On a Radeon RX 6700 XT it draws both of a port's games as `Objects` does. What it has over `Pipelines` is that nothing is
+compiled at the first draw: a battle there makes 353 pipelines, 226 ms together with the driver's cache already filled.
 
 `ShaderOptions::use` overrides it. The validation layer sees what a shader reads only with pipelines, so those ways are also for finding faults.
 
@@ -87,7 +92,7 @@ The pictures came as evenly. So `Plain` is a choice and not the default on NVIDI
 - `Driver::lose_card()` causes one for a test. The `batch` log channel names every batch with its shaders, to find a player's batch in a run here.
 - `ImageAddresses` knows where images are, to name an address in the report.
 - `shader_trial` looks, after the game is gone, for the work or the shader that loses the card; `trial_shaders.h` holds its own shaders, made
-  from `trial_shaders/`. `TrialBench` does the work, `TrialWay` hands it over in one of the first two ways of `ShaderUse`.
+  from `trial_shaders/`. `TrialBench` does the work, `TrialWay` hands it over in any way of `ShaderUse` but `Plain`.
 - `PlainTrial` tries the third way with the renderer's own pools, pipelines, sets and drawing state, opens the device with all the renderer needs, and compares
   what the card made: memory both sides change over 40 batches, a draw with vertices, blending, a channel mask.
 - `report_card` tries a card in every way without a game, for `switchport_try_card` and the Android app `android/card-trial`. It opens the device

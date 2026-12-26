@@ -38,7 +38,7 @@ std::uint8_t *TrialBench::ProgramPages::data() const {
 }
 
 TrialBench::TrialBench(const GpuDevice &device, const DescriptorLayout &layout)
-    : device_(device), way_(make_trial_way(device, layout)) {
+    : device_(device), way_(std::make_unique<TrialWay>(device, layout)) {
   if (device.shared_pages() != SharedPages::None) {
     shared_.emplace(device, pages_.data(), kSharedBytes);
   }
@@ -145,12 +145,16 @@ void TrialBench::write_descriptors() {
   std::memcpy(source_.mapped(), kOnes.data(), sizeof(kOnes));
   target_ = GpuBuffer(device_, sizeof(kOnes), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer::Access::Device);
   using Set = TrialWay::Set;
-  way_->buffer(Set::Own, kSourceBinding, source_.handle(), source_.address(), 0, source_.size());
-  way_->buffer(Set::Own, kTargetBinding, target_.handle(), target_.address(), 0, target_.size());
+  const auto place = [](const auto &buffer, VkDeviceSize offset = 0) {
+    return BufferPlace{
+        .buffer = buffer.handle(), .offset = offset, .address = buffer.address() + offset, .size = sizeof(kOnes)};
+  };
+  way_->buffer(Set::Own, kSourceBinding, place(source_));
+  way_->buffer(Set::Own, kTargetBinding, place(target_));
   way_->image(Set::Own, kImageBinding, volume_.view);
   if (shared_) {
-    way_->buffer(Set::Shared, kSourceBinding, shared_->handle(), shared_->address(), 0, sizeof(kOnes));
-    way_->buffer(Set::Shared, kTargetBinding, shared_->handle(), shared_->address(), kSharedBytes / 2, sizeof(kOnes));
+    way_->buffer(Set::Shared, kSourceBinding, place(*shared_));
+    way_->buffer(Set::Shared, kTargetBinding, place(*shared_, kSharedBytes / 2));
   }
 }
 

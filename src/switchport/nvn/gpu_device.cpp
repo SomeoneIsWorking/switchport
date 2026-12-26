@@ -28,8 +28,8 @@ constexpr std::array kDeviceExtensions = {
     VK_KHR_SWAPCHAIN_EXTENSION_NAME,
 };
 /// `ShaderUse` says for what; the last group is all that `ShaderUse::Plain` asks for beyond the others.
-constexpr std::array kObjectsExtensions = {VK_EXT_SHADER_OBJECT_EXTENSION_NAME,
-                                           VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME};
+constexpr std::array kObjectsExtensions = {VK_EXT_SHADER_OBJECT_EXTENSION_NAME};
+constexpr std::array kDescriptorBufferExtensions = {VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME};
 constexpr std::array kPipelinesExtensions = {VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME};
 constexpr std::array kPlainExtensions = {VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME,
                                          VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME};
@@ -118,10 +118,6 @@ struct FeatureChain {
       return feature != VK_FALSE;
     });
   }
-  [[nodiscard]] bool has_objects() const {
-    return shader_object.shaderObject != VK_FALSE && descriptor_buffer.descriptorBuffer != VK_FALSE;
-  }
-
   /// A device opened without an extension must not be asked for its features.
   template <typename Structure> void leave_out(const Structure &structure) {
     auto *before = reinterpret_cast<VkBaseOutStructure *>(&base);
@@ -178,7 +174,8 @@ bool has_extensions(VkPhysicalDevice device) {
     }
   }
   const bool shares = has_all(found, kPlacedPagesExtensions) || has_all(found, kImportedPagesExtensions);
-  if (!has_all(found, kPlainExtensions) && !(has_all(found, kObjectsExtensions) && shares)) {
+  if (!has_all(found, kPlainExtensions) &&
+      !(has_all(found, kObjectsExtensions) && has_all(found, kDescriptorBufferExtensions) && shares)) {
     missing.append(" ").append(kObjectsExtensions.front());
   }
   if (!missing.empty()) {
@@ -266,19 +263,22 @@ void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish, DriverNeeds 
   VkPhysicalDeviceVulkan11Properties vulkan11{};
   vulkan11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES;
   vulkan11.pNext = &descriptor_;
-  VkPhysicalDeviceDriverProperties driver{};
-  driver.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
-  driver.pNext = &vulkan11;
+  VkPhysicalDeviceDriverProperties driver{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
+                                          .pNext = &vulkan11,
+                                          .driverID = VK_DRIVER_ID_MAX_ENUM,
+                                          .driverName = {},
+                                          .driverInfo = {},
+                                          .conformanceVersion = {}};
   VkPhysicalDeviceProperties2 properties{};
   properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
   properties.pNext = &driver;
   vkGetPhysicalDeviceProperties2(physical_, &properties);
   limits_ = properties.properties.limits;
   subgroup_size_ = vulkan11.subgroupSize;
-  // NVIDIA's driver loses the card on Windows with shader objects and descriptor buffers.
-  const ShaderUse usual =
-      driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY ? ShaderUse::Pipelines : ShaderUse::Objects;
-  shader_use_ = wish.value_or(usual);
+  const bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+  // A trial finds out whether a driver still fails.
+  avoids_object_buffers_ = nvidia && needs != DriverNeeds::Trial;
+  shader_use_ = wish.value_or(nvidia ? ShaderUse::Pipelines : ShaderUse::Objects);
   lucent::info("gpu", "{}, driver {} {}", properties.properties.deviceName, driver.driverName, driver.driverInfo);
 
   std::uint32_t families = 0;
@@ -300,7 +300,9 @@ void GpuDevice::create_device(DriverNeeds needs) {
   FeatureChain features;
   vkGetPhysicalDeviceFeatures2(physical_, &features.base);
   const std::vector<VkExtensionProperties> found = extensions_of(physical_);
-  const bool objects = has_all(found, kObjectsExtensions) && features.has_objects();
+  const bool objects = has_all(found, kObjectsExtensions) && features.shader_object.shaderObject != VK_FALSE;
+  const bool descriptor_buffers =
+      has_all(found, kDescriptorBufferExtensions) && features.descriptor_buffer.descriptorBuffer != VK_FALSE;
   const bool trial = needs == DriverNeeds::Trial;
   const bool places = has_all(found, kPlacedPagesExtensions) && features.placed_maps.memoryMapPlaced != VK_FALSE &&
                       features.placed_maps.memoryUnmapReserve != VK_FALSE;
@@ -311,6 +313,8 @@ void GpuDevice::create_device(DriverNeeds needs) {
   const auto can = [&](ShaderUse use) {
     switch (use) {
     case ShaderUse::Objects:
+      return objects && descriptor_buffers && (shares || trial);
+    case ShaderUse::ObjectsAndSets:
       return objects && (shares || trial);
     case ShaderUse::Pipelines:
       return trial || (plain && shares && has_all(found, kPipelinesExtensions) && features.has_all_state());
@@ -320,6 +324,9 @@ void GpuDevice::create_device(DriverNeeds needs) {
   };
   if (!can(shader_use_)) {
     shader_use_ = shader_use_ != ShaderUse::Plain && can(ShaderUse::Plain) ? ShaderUse::Plain : ShaderUse::Objects;
+  }
+  if (shader_use_ == ShaderUse::Objects && avoids_object_buffers_) {
+    shader_use_ = ShaderUse::ObjectsAndSets;
   }
   if (!can(shader_use_) || (!trial && features.robustness.nullDescriptor == VK_FALSE)) {
     throw std::runtime_error("the graphics driver lacks what the port draws with: update it");
@@ -332,10 +339,14 @@ void GpuDevice::create_device(DriverNeeds needs) {
   const auto add = [&extensions](std::span<const char *const> names) {
     extensions.insert(extensions.end(), names.begin(), names.end());
   };
-  if (shader_use_ == ShaderUse::Objects) {
-    add(kObjectsExtensions);
-  } else {
+  if (uses_pipelines(shader_use_)) {
     features.leave_out(features.shader_object);
+  } else {
+    add(kObjectsExtensions);
+  }
+  if (uses_descriptor_buffers(shader_use_)) {
+    add(kDescriptorBufferExtensions);
+  } else {
     features.leave_out(features.descriptor_buffer);
   }
   if (uses_pipelines(shader_use_) && !own_state) {
@@ -434,7 +445,8 @@ std::vector<DriverExtension> GpuDevice::extensions() const {
       all.push_back({.name = name, .use = use, .present = has(found, name)});
     }
   };
-  add(kObjectsExtensions, "for shader objects and descriptor buffers");
+  add(kObjectsExtensions, "for shader objects");
+  add(kDescriptorBufferExtensions, "for descriptor buffers");
   add(kPlainExtensions, "for the renderer's pipelines");
   add(kPipelinesExtensions, "for pipelines that hold little state");
   add(kPlacedPagesExtensions, "one way to share the program's memory");

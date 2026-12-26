@@ -124,6 +124,8 @@ private:
   VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_{};
   std::uint32_t subgroup_size_ = 0;
   ShaderUse shader_use_ = ShaderUse::Objects;
+  /// The driver fails with shader objects and descriptor buffers together.
+  bool avoids_object_buffers_ = false;
   SharedPages shared_pages_ = SharedPages::Placed;
   bool explains_faults_ = false;
   bool marks_commands_ = false;
