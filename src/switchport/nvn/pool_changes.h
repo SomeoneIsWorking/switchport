@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <span>
 #include <vector>
@@ -70,13 +72,19 @@ private:
 
   struct Owed {
     Written written;
-    /// For writes somewhere: the range before the batch.
-    std::vector<std::uint8_t> before;
+    /// For writes somewhere: what words held before the batch that the program changed after it, by offset.
+    std::map<std::uint64_t, std::uint32_t> before;
   };
 
   [[nodiscard]] Range clip(std::uint64_t offset, std::uint64_t size) const;
   void use(const Range &range);
+  [[nodiscard]] std::uint64_t block_size(std::uint64_t begin) const {
+    return std::min(kBlock, size_ - begin);
+  }
+  [[nodiscard]] static std::uint32_t word_at(const std::uint8_t *place);
   void compare_block(std::uint64_t begin, std::vector<Range> &changes);
+  /// The program changed a word that batches on their way may have written.
+  void keep_for_owed(std::uint64_t at);
   [[nodiscard]] bool is_owed(const Range &range) const;
   /// The card wrote these bytes: the program gets them, and they are no change of the program's.
   void take_over(std::uint64_t offset, std::span<const std::uint8_t> bytes);

@@ -96,9 +96,8 @@ bool PoolChanges::is_owed(const Range &range) const {
 }
 
 void PoolChanges::compare_block(std::uint64_t begin, std::vector<Range> &changes) {
-  const std::uint64_t size = std::min(kBlock, size_ - begin);
+  const std::uint64_t size = block_size(begin);
   std::uint8_t *known = known_ + begin;
-  compared_ += size;
   if (std::memcmp(memory_ + begin, known, size) == 0) {
     return;
   }
@@ -106,15 +105,32 @@ void PoolChanges::compare_block(std::uint64_t begin, std::vector<Range> &changes
   std::array<std::uint8_t, kBlock> now;
   std::memcpy(now.data(), memory_ + begin, size);
   // What lies between two changes may be the card's own result, which the program does not have yet.
-  const Range around{.begin = begin - std::min(begin, kNear), .end = begin + size};
-  const std::uint64_t near = is_owed(around) ? 0 : kNear;
+  const bool owed = is_owed({.begin = begin - std::min(begin, kNear), .end = begin + size});
   for (std::uint64_t at = 0; at < size; at += kWord) {
     const std::uint64_t bytes = std::min(kWord, size - at);
     if (std::memcmp(now.data() + at, known + at, bytes) != 0) {
-      add(changes, begin + at, begin + at + bytes, near);
+      add(changes, begin + at, begin + at + bytes, owed ? 0 : kNear);
+      if (owed) {
+        keep_for_owed(begin + at);
+      }
     }
   }
   std::memcpy(known, now.data(), size);
+}
+
+void PoolChanges::keep_for_owed(std::uint64_t at) {
+  for (Owed &each : owed_) {
+    if (each.written.writes == Writes::Somewhere && at >= each.written.range.begin && at < each.written.range.end) {
+      // What was there first is what the batch found.
+      each.before.try_emplace(at, word_at(known_ + at));
+    }
+  }
+}
+
+std::uint32_t PoolChanges::word_at(const std::uint8_t *place) {
+  std::uint32_t word = 0;
+  std::memcpy(&word, place, sizeof(word));
+  return word;
 }
 
 void PoolChanges::next_picture() {
@@ -138,6 +154,7 @@ std::vector<PoolChanges::Range> PoolChanges::take_changes() {
       const auto bit = static_cast<std::uint64_t>(std::countr_zero(left));
       const std::uint64_t begin = (word * kBits + bit) * kBlock;
       if ((unsent >> bit & 1) == 0) {
+        compared_ += block_size(begin);
         compare_block(begin, changes);
         continue;
       }
@@ -168,10 +185,7 @@ std::vector<PoolChanges::Written> PoolChanges::take_writes() {
   writes_.clear();
   const std::lock_guard lock(mutex_);
   for (const Written &each : joined) {
-    Owed &owed = owed_.emplace_back(Owed{.written = each, .before = {}});
-    if (each.writes == Writes::Somewhere) {
-      owed.before.assign(known_ + each.range.begin, known_ + each.range.end);
-    }
+    owed_.push_back({.written = each, .before = {}});
   }
   return joined;
 }
@@ -179,14 +193,10 @@ std::vector<PoolChanges::Written> PoolChanges::take_writes() {
 void PoolChanges::take_over(std::uint64_t offset, std::span<const std::uint8_t> bytes) {
   std::memcpy(memory_ + offset, bytes.data(), bytes.size());
   std::memcpy(known_ + offset, bytes.data(), bytes.size());
+  const std::uint64_t end = offset + bytes.size();
   // Batches already on their way found these bytes there; without this they would look like their own.
   for (Owed &later : owed_) {
-    const Range &range = later.written.range;
-    const std::uint64_t begin = std::max(offset, range.begin);
-    const std::uint64_t end = std::min(offset + bytes.size(), range.end);
-    if (!later.before.empty() && begin < end) {
-      std::memcpy(later.before.data() + (begin - range.begin), bytes.data() + (begin - offset), end - begin);
-    }
+    later.before.erase(later.before.lower_bound(offset), later.before.lower_bound(end));
   }
 }
 
@@ -200,12 +210,16 @@ void PoolChanges::bring_back(std::span<const std::uint8_t> result) {
     return;
   }
   const auto differs = [&](std::uint64_t at) {
-    return std::memcmp(
-               result.data() + at, owed.before.data() + at, std::min<std::uint64_t>(kWord, result.size() - at)) != 0;
+    if (at + kWord > result.size()) {
+      return std::memcmp(result.data() + at, known_ + begin + at, result.size() - at) != 0;
+    }
+    const auto kept = owed.before.find(begin + at);
+    return word_at(result.data() + at) != (kept == owed.before.end() ? word_at(known_ + begin + at) : kept->second);
   };
   for (std::uint64_t block = 0; block < result.size(); block += kBlock) {
     const std::uint64_t end = std::min<std::uint64_t>(block + kBlock, result.size());
-    if (std::memcmp(result.data() + block, owed.before.data() + block, end - block) == 0) {
+    if (std::memcmp(result.data() + block, known_ + begin + block, end - block) == 0 &&
+        owed.before.lower_bound(begin + block) == owed.before.lower_bound(begin + end)) {
       continue;
     }
     for (std::uint64_t at = block; at < end;) {
