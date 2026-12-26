@@ -122,6 +122,19 @@ void only_changes_go_out(Checks &checks) {
   checks.equal("a range past the end", bench.card_sees(kSize - 4), 4);
 }
 
+void forgotten_flushes_wait_for_a_picture(Checks &checks) {
+  Bench bench(true);
+  bench.changes().will_read(0, 0x1000);
+  bench.send();
+  bench.program_writes(0x10, 5, false);
+  bench.changes().will_read(0, 0x1000);
+  checks.equal("a write without a flush, in the same picture", bench.send(), 0);
+  bench.changes().next_picture();
+  bench.changes().will_read(0, 0x1000);
+  bench.send();
+  checks.equal("a write without a flush, in the next picture", bench.card_sees(0x10), 5);
+}
+
 void unannounced_writes_are_found(Checks &checks) {
   Bench bench(false);
   bench.changes().will_read(0, 0x2000);
@@ -194,6 +207,7 @@ int main() {
   using namespace switchport::nvn;
   Checks checks;
   only_changes_go_out(checks);
+  forgotten_flushes_wait_for_a_picture(checks);
   unannounced_writes_are_found(checks);
   results_come_back(checks);
   results_on_their_way_are_kept(checks);

@@ -145,6 +145,7 @@ void Renderer::drain() {
 
 void Renderer::next_frame() {
   images_.next_frame();
+  pools_.next_picture();
   trace_.next_frame();
 }
 

@@ -70,10 +70,12 @@ public:
     std::uint64_t pipelines = 0;
     /// Spent making them, on the renderer's thread.
     std::uint64_t pipeline_ticks = 0;
+    PoolCopy::Traffic memory;
   };
   [[nodiscard]] Counts counts() const {
     Counts counts = counts_;
     counts.shader_translations = shaders_.translations();
+    counts.memory = pools_.traffic();
     if (pipelines_) {
       counts.pipelines = pipelines_->count();
       counts.pipeline_ticks = pipelines_->ticks();

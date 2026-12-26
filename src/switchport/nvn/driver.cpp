@@ -170,14 +170,18 @@ std::string Driver::describe() const {
   if (answer.wait_for(std::chrono::seconds(1)) == std::future_status::ready) {
     const Renderer::Counts count = answer.get();
     text += std::format("draws {} (skipped {})\ndispatches {}\npasses cut by updates {}\nshader translations {}\n"
-                        "pipelines {}, made in {:.1f} ms\n",
+                        "pipelines {}, made in {:.1f} ms\n"
+                        "memory compared {} KB, sent {} KB, fetched {} KB\n",
                         count.draws,
                         count.skipped_draws,
                         count.dispatches,
                         count.passes_cut_by_updates,
                         count.shader_translations,
                         count.pipelines,
-                        static_cast<double>(count.pipeline_ticks) * 1000 / cpu::kTicksPerSecond);
+                        static_cast<double>(count.pipeline_ticks) * 1000 / cpu::kTicksPerSecond,
+                        count.memory.compared / 1024,
+                        count.memory.sent / 1024,
+                        count.memory.fetched / 1024);
   } else {
     text += "the renderer is busy\n";
   }

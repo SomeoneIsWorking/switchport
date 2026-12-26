@@ -8,15 +8,16 @@ PoolCopy::PoolCopy(
     const GpuDevice &device, std::uint8_t *memory, std::uint64_t size, VkBufferUsageFlags usage, bool told)
     : buffer_(device, size, usage, GpuBuffer::Access::Device), changes_(memory, size, told) {}
 
-void PoolCopy::exchange(GpuStream &stream) {
-  send(stream);
-  fetch(stream);
+PoolCopy::Traffic PoolCopy::exchange(GpuStream &stream) {
+  const std::uint64_t compared = changes_.compared();
+  const std::uint64_t sent = send(stream);
+  return {.compared = changes_.compared() - compared, .sent = sent, .fetched = fetch(stream)};
 }
 
-void PoolCopy::send(GpuStream &stream) {
+std::uint64_t PoolCopy::send(GpuStream &stream) {
   const std::vector<PoolChanges::Range> changes = changes_.take_changes();
   if (changes.empty()) {
-    return;
+    return 0;
   }
   std::uint64_t bytes = 0;
   for (const PoolChanges::Range &each : changes) {
@@ -36,18 +37,21 @@ void PoolCopy::send(GpuStream &stream) {
   stream.mark(commands, "what the program changed in its memory");
   vkCmdCopyBuffer(
       commands, staging.buffer, buffer_.handle(), static_cast<std::uint32_t>(regions.size()), regions.data());
+  return bytes;
 }
 
-void PoolCopy::fetch(GpuStream &stream) {
+std::uint64_t PoolCopy::fetch(GpuStream &stream) {
   const std::vector<PoolChanges::Written> writes = changes_.take_writes();
   if (writes.empty()) {
-    return;
+    return 0;
   }
   const VkCommandBuffer commands = stream.commands();
   full_barrier(commands);
   stream.mark(commands, "results for the program");
+  std::uint64_t bytes = 0;
   for (const PoolChanges::Written &each : writes) {
     const std::uint64_t size = each.range.end - each.range.begin;
+    bytes += size;
     const Transient result = stream.readback().take(size, 16);
     const VkBufferCopy region{.srcOffset = each.range.begin, .dstOffset = result.offset, .size = size};
     vkCmdCopyBuffer(commands, buffer_.handle(), result.buffer, 1, &region);
@@ -55,6 +59,7 @@ void PoolCopy::fetch(GpuStream &stream) {
       changes_.bring_back({data, size});
     });
   }
+  return bytes;
 }
 
 } // namespace switchport::nvn

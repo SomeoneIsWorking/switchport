@@ -180,6 +180,7 @@ private:
 };
 
 /// Everything written before is visible to everything after.
-void full_barrier(VkCommandBuffer commands);
+/// `readers` are the stages after it; the program itself is one of its own.
+void full_barrier(VkCommandBuffer commands, VkPipelineStageFlags2 readers = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
 
 } // namespace switchport::nvn

@@ -49,12 +49,12 @@ std::string list(std::vector<std::uint64_t> shaders) {
 
 } // namespace
 
-void full_barrier(VkCommandBuffer commands) {
+void full_barrier(VkCommandBuffer commands, VkPipelineStageFlags2 readers) {
   const VkMemoryBarrier2 barrier{.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
                                  .pNext = nullptr,
                                  .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                                  .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
-                                 .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                 .dstStageMask = readers,
                                  .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
   const VkDependencyInfo info{.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
                               .pNext = nullptr,
@@ -185,7 +185,7 @@ VkCommandBuffer GpuStream::early_commands() {
 
 void GpuStream::submit(const PresentSync &present) {
   // Results the program reads itself.
-  full_barrier(batch_->main);
+  full_barrier(batch_->main, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_2_HOST_BIT);
   mark(batch_->main, "the end of the batch");
   check(vkEndCommandBuffer(batch_->main), "finish a command buffer");
   std::array<VkCommandBufferSubmitInfo, 2> buffers{};

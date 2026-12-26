@@ -138,6 +138,12 @@ public:
   void will_write(const PoolPlace &place, std::uint64_t size, PoolChanges::Writes writes);
   /// Records what the copies of pools need before and after the batch. Nothing may follow in it.
   void exchange(GpuStream &stream);
+  /// The program's memory is looked at anew, see `PoolChanges::next_picture`.
+  void next_picture();
+  /// What copies cost so far.
+  [[nodiscard]] const PoolCopy::Traffic &traffic() const {
+    return traffic_;
+  }
 
   bool map(Pool &pool, std::span<const MappingRequest> requests);
   /// Bytes of a pool as the CPU has them; `scratch` holds them when they are not in one piece.
@@ -158,6 +164,7 @@ private:
   std::vector<Pool *> unfilled_;
   /// Pools with a copy that the batch being recorded uses.
   std::vector<Pool *> used_;
+  PoolCopy::Traffic traffic_;
 };
 
 } // namespace switchport::nvn

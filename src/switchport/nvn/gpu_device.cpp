@@ -474,7 +474,17 @@ GpuBuffer::GpuBuffer(const GpuDevice &device, std::uint64_t size, VkBufferUsageF
     allocation.requiredFlags = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   }
   VmaAllocationInfo placed{};
-  check(vmaCreateBuffer(device.allocator(), &info, &allocation, &buffer_, &allocation_, &placed), "create a buffer");
+  // A shader takes what a storage buffer's address is past the driver's alignment from the address itself, so memory
+  // pools begin where a page does.
+  constexpr VkDeviceSize kPage = 0x1000;
+  check(vmaCreateBufferWithAlignment(device.allocator(),
+                                     &info,
+                                     &allocation,
+                                     access == Access::Device ? kPage : 1,
+                                     &buffer_,
+                                     &allocation_,
+                                     &placed),
+        "create a buffer");
   mapped_ = static_cast<std::uint8_t *>(placed.pMappedData);
   const VkBufferDeviceAddressInfo address{
       .sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .pNext = nullptr, .buffer = buffer_};

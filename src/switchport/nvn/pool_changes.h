@@ -31,7 +31,9 @@ public:
     Writes writes = Writes::Whole;
   };
 
-  /// With `told`, the program says what it wrote before the card uses it; otherwise everything used is looked at.
+  /// With `told`, the program says what it wrote before the card uses it, and that is looked at in each batch. What it
+  /// forgets to say reaches the card later on the console, once the cache lets go of it; here with the next picture.
+  /// Otherwise everything a batch uses is looked at.
   PoolChanges(std::uint8_t *memory, std::uint64_t size, bool told);
   ~PoolChanges();
   PoolChanges(const PoolChanges &) = delete;
@@ -42,6 +44,13 @@ public:
   /// The batch being recorded uses the range.
   void will_read(std::uint64_t offset, std::uint64_t size);
   void will_write(std::uint64_t offset, std::uint64_t size, Writes writes);
+
+  /// Everything used from now on is looked at once more, told of or not.
+  void next_picture();
+  /// Bytes looked at so far.
+  [[nodiscard]] std::uint64_t compared() const {
+    return compared_;
+  }
 
   /// What the card has to get before the batch runs, in ascending order; the bytes are in `card_bytes`.
   [[nodiscard]] std::vector<Range> take_changes();
@@ -80,6 +89,8 @@ private:
   std::vector<std::atomic<std::uint64_t>> wrote_;
   std::vector<std::uint64_t> used_;
   std::vector<std::uint64_t> sent_;
+  std::vector<std::uint64_t> looked_at_;
+  std::uint64_t compared_ = 0;
   /// The words of `used_` that are not all zero lie in here.
   std::uint64_t first_used_;
   std::uint64_t last_used_ = 0;

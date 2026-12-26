@@ -238,9 +238,18 @@ void PoolStore::will_write(const PoolPlace &place, std::uint64_t size, PoolChang
 
 void PoolStore::exchange(GpuStream &stream) {
   for (Pool *pool : used_) {
-    pool->copy->exchange(stream);
+    traffic_ += pool->copy->exchange(stream);
   }
   used_.clear();
+}
+
+void PoolStore::next_picture() {
+  const std::shared_lock lock(mutex_);
+  for (const auto &[address, pool] : by_address_) {
+    if (pool->copy != nullptr) {
+      pool->copy->changes().next_picture();
+    }
+  }
 }
 
 bool PoolStore::map(Pool &pool, std::span<const MappingRequest> requests) {

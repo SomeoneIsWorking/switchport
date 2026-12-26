@@ -36,7 +36,7 @@ void add(std::vector<PoolChanges::Range> &changes, std::uint64_t begin, std::uin
 PoolChanges::PoolChanges(std::uint8_t *memory, std::uint64_t size, bool told)
     : memory_(memory), size_(size), told_(told),
       known_(reinterpret_cast<std::uint8_t *>(memory::host::allocate(size))), // NOLINT(performance-no-int-to-ptr)
-      wrote_(size / (kBlock * kBits) + 1), used_(wrote_.size()), sent_(wrote_.size()), first_used_(wrote_.size()) {}
+      wrote_(size / (kBlock * kBits) + 1), used_(wrote_.size()), sent_(wrote_.size()), looked_at_(wrote_.size()), first_used_(wrote_.size()) {}
 
 PoolChanges::~PoolChanges() {
   memory::host::unreserve(reinterpret_cast<std::uint64_t>(known_), size_);
@@ -95,14 +95,15 @@ bool PoolChanges::is_owed(const Range &range) const {
 }
 
 void PoolChanges::compare_block(std::uint64_t begin, std::vector<Range> &changes) {
-  // The program may be writing other parts of the block, so each byte is read once.
-  std::array<std::uint8_t, kBlock> now;
   const std::uint64_t size = std::min(kBlock, size_ - begin);
-  std::memcpy(now.data(), memory_ + begin, size);
   std::uint8_t *known = known_ + begin;
-  if (std::memcmp(now.data(), known, size) == 0) {
+  compared_ += size;
+  if (std::memcmp(memory_ + begin, known, size) == 0) {
     return;
   }
+  // The program may be writing other parts of the block, so what counts as changed is what was read once.
+  std::array<std::uint8_t, kBlock> now;
+  std::memcpy(now.data(), memory_ + begin, size);
   // What lies between two changes may be the card's own result, which the program does not have yet.
   const Range around{.begin = begin - std::min(begin, kNear), .end = begin + size};
   const std::uint64_t near = is_owed(around) ? 0 : kNear;
@@ -113,6 +114,10 @@ void PoolChanges::compare_block(std::uint64_t begin, std::vector<Range> &changes
     }
   }
   std::memcpy(known, now.data(), size);
+}
+
+void PoolChanges::next_picture() {
+  std::ranges::fill(looked_at_, 0);
 }
 
 std::vector<PoolChanges::Range> PoolChanges::take_changes() {
@@ -127,7 +132,7 @@ std::vector<PoolChanges::Range> PoolChanges::take_changes() {
     const std::uint64_t wrote =
         (wrote_[word].load(std::memory_order_relaxed) & used) == 0 ? 0 : wrote_[word].fetch_and(~used);
     const std::uint64_t unsent = used & ~sent_[word];
-    for (std::uint64_t left = told_ ? (wrote & used) | unsent : used; left != 0; left &= left - 1) {
+    for (std::uint64_t left = told_ ? ((wrote | ~looked_at_[word]) & used) | unsent : used; left != 0; left &= left - 1) {
       const auto bit = static_cast<std::uint64_t>(std::countr_zero(left));
       const std::uint64_t begin = (word * kBits + bit) * kBlock;
       if ((unsent >> bit & 1) == 0) {
@@ -139,6 +144,7 @@ std::vector<PoolChanges::Range> PoolChanges::take_changes() {
       add(changes, begin, end, 0);
     }
     sent_[word] |= used;
+    looked_at_[word] |= used;
   }
   first_used_ = used_.size();
   last_used_ = 0;
