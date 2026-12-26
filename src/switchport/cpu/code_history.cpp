@@ -16,6 +16,8 @@ namespace switchport::cpu {
 namespace {
 
 inline constexpr std::size_t kBatch = 4096;
+/// Of a location; the others say how the processor rounds.
+inline constexpr std::uint64_t kAddressBits = (std::uint64_t{1} << 56U) - 1;
 inline constexpr std::chrono::seconds kLongestUnwritten{5};
 
 /// The game's own threads and the graphics driver's keep the other half.
@@ -25,18 +27,26 @@ std::size_t preparing_threads() {
 
 } // namespace
 
-CodeHistory::CodeHistory(const history::Files &files, std::string_view key, Translate translate)
-    : file_(files.own, std::string(kBlockFormat).append(key)), translate_(std::move(translate)) {
-  if (const auto shipped = history::read_records(files.shipped);
-      shipped && shipped->key == history::hash_key(std::string(kBlockFormat).append(key))) {
-    for (const history::Record &record : shipped->records) {
+CodeHistory::CodeHistory(const history::Files &files,
+                         std::string_view key,
+                         const memory::Range &program,
+                         Translate translate)
+    : file_(files.own, std::string(kBlockFormat).append(key)), program_(program), translate_(std::move(translate)) {
+  const auto add = [this](const std::vector<history::Record> &records) {
+    for (const history::Record &record : records) {
       unpack_blocks(record, known_);
     }
+    // Files of earlier versions have code that is not the program's.
+    std::erase_if(known_, [this](std::uint64_t location) {
+      return !is_of_program(location);
+    });
+  };
+  if (const auto shipped = history::read_records(files.shipped);
+      shipped && shipped->key == history::hash_key(std::string(kBlockFormat).append(key))) {
+    add(shipped->records);
   }
   const std::size_t shipped_blocks = known_.size();
-  for (const history::Record &record : file_.take_records()) {
-    unpack_blocks(record, known_);
-  }
+  add(file_.take_records());
   lucent::info("cpu",
                "to translate in advance: {} blocks of code the port knows and {} of earlier runs",
                shipped_blocks,
@@ -54,7 +64,14 @@ CodeHistory::CodeHistory(const history::Files &files, std::string_view key, Tran
   });
 }
 
+bool CodeHistory::is_of_program(std::uint64_t location) const {
+  return program_.contains(location & kAddressBits, sizeof(std::uint32_t));
+}
+
 void CodeHistory::reached(std::uint64_t location) {
+  if (!is_of_program(location)) {
+    return;
+  }
   bool enough = false;
   {
     const std::lock_guard lock(mutex_);

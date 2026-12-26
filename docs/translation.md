@@ -26,7 +26,7 @@ for them; what is missing is translated when it is reached, as before. Two sourc
 
 All are `history::RecordFile`s: a key, then records with a checksum, added as the run goes. A damaged end is cut off, another key starts
 over, and a file that cannot be written only costs the time it would have saved. The key of code is the modules' names, builds and
-addresses. Blocks are sorted within a record and kept as distances, about a byte each. No results are kept, so a change of a translator
+addresses. Only code of those modules is kept: what a port adds may lie elsewhere in its next version. Blocks are sorted within a record and kept as distances, about a byte each. No results are kept, so a change of a translator
 needs no care here. Up to 384 MB of code is translated in advance.
 
 `switchport_merge_history` makes the lists of a port from the history folders of runs.

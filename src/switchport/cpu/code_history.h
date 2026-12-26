@@ -2,6 +2,7 @@
 
 #include "switchport/history/files.h"
 #include "switchport/history/record_file.h"
+#include "switchport/memory/address_space.h"
 
 #include <atomic>
 #include <chrono>
@@ -22,7 +23,9 @@ public:
   /// Called on threads of low priority.
   using Translate = std::function<void(std::uint64_t location)>;
 
-  CodeHistory(const history::Files &files, std::string_view key, Translate translate);
+  /// `program` is the code that `key` names. Other code, such as what a port adds, may differ in the next run and is
+  /// left out.
+  CodeHistory(const history::Files &files, std::string_view key, const memory::Range &program, Translate translate);
   ~CodeHistory() = default;
   CodeHistory(const CodeHistory &) = delete;
   CodeHistory &operator=(const CodeHistory &) = delete;
@@ -31,10 +34,12 @@ public:
   void reached(std::uint64_t location);
 
 private:
+  [[nodiscard]] bool is_of_program(std::uint64_t location) const;
   void prepare(const std::stop_token &stop);
   void write_down(const std::stop_token &stop);
 
   history::RecordFile file_;
+  memory::Range program_;
   Translate translate_;
   std::vector<std::uint64_t> known_;
   std::atomic<std::size_t> next_ = 0;

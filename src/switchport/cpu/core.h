@@ -62,9 +62,9 @@ public:
   /// Translates the block at a location, as the channel `first` logs it, without running it. False when it was there
   /// already. Callable from any thread.
   bool translate(std::uint64_t location);
-  /// Translates in the background what earlier runs reached, and writes down what this one does. `key` names the code.
-  /// Call when the code is in place and before the cores run.
-  void remember(const history::Files &files, std::string_view key);
+  /// Translates in the background what earlier runs reached, and writes down what this one does. `key` names the
+  /// code of `program`; other code is left out. Call when the code is in place and before the cores run.
+  void remember(const history::Files &files, std::string_view key, const memory::Range &program);
   /// Callable from any thread.
   void invalidate(std::uint64_t base, std::uint64_t size);
   /// Bytes of this machine's code so far.

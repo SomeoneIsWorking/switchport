@@ -186,6 +186,12 @@ void Process::add_module(Module module) {
   modules_.push_back(std::move(module));
 }
 
+void Process::remember_code(const history::Files &files, std::string_view key) {
+  // The modules lie one after the other.
+  const std::uint64_t base = modules_.front().base;
+  code_.remember(files, key, {.base = base, .size = modules_.back().base + modules_.back().size - base});
+}
+
 std::string Process::locate(std::uint64_t address) const {
   for (const Module &module : modules_) {
     if (address >= module.base && address < module.base + module.size) {

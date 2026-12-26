@@ -190,8 +190,8 @@ bool TranslatedCode::translate(std::uint64_t location) {
   return is_new;
 }
 
-void TranslatedCode::remember(const history::Files &files, std::string_view key) {
-  translations_->history = std::make_unique<CodeHistory>(files, key, [this](std::uint64_t location) {
+void TranslatedCode::remember(const history::Files &files, std::string_view key, const memory::Range &program) {
+  translations_->history = std::make_unique<CodeHistory>(files, key, program, [this](std::uint64_t location) {
     if (size() < kMostRememberedBytes) {
       translations_->shared->Translate(location);
     }

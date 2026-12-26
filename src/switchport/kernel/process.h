@@ -96,9 +96,7 @@ public:
   [[nodiscard]] std::string locate(std::uint64_t address) const;
 
   /// See `cpu::TranslatedCode::remember`.
-  void remember_code(const history::Files &files, std::string_view key) {
-    code_.remember(files, key);
-  }
+  void remember_code(const history::Files &files, std::string_view key);
   /// Waits until the program ends or `stop` is called.
   /// True once the program ended; false when the time ran out first.
   bool wait(std::chrono::milliseconds timeout);
