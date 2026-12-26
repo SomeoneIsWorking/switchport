@@ -8,7 +8,7 @@
 int main(int count, char ** /*arguments*/) {
   if (count > 1) {
     std::puts(
-        "usage: switchport_try_card\n\nTries the graphics card with small shaders in both ways the renderer uses\n"
+        "usage: switchport_try_card\n\nTries the graphics card with small shaders in every way the renderer uses\n"
         "them, and prints what the driver has and which work the card finished. Needs no game.");
     return 0;
   }

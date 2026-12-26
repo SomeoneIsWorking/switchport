@@ -99,7 +99,7 @@ public:
         triangle_, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, color_};
     bind(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, kFragmentSet, Set::Own);
     vkCmdBindShadersEXT(commands, kStageNames.size(), kStageNames.data(), shaders.data());
-    DrawState state;
+    DrawState state(true);
     TargetShape target{.colors = 1};
     target.formats[0] = NVN_FORMAT_RGBA8;
     state.apply(commands, target, NVN_DRAW_PRIMITIVE_TRIANGLES);

@@ -17,16 +17,27 @@ set(NVN "${SWITCHPORT}/src/switchport/nvn")
 add_library(cardtrial SHARED
   card_trial.cpp
   "${NVN}/card_report.cpp"
+  "${NVN}/command_marks.cpp"
   "${NVN}/descriptor_layout.cpp"
+  "${NVN}/descriptor_sets.cpp"
+  "${NVN}/device_fault.cpp"
   "${NVN}/draw_state.cpp"
   "${NVN}/formats.cpp"
   "${NVN}/gpu_device.cpp"
+  "${NVN}/gpu_stream.cpp"
+  "${NVN}/pipelines.cpp"
+  "${NVN}/plain_card.cpp"
+  "${NVN}/plain_trial.cpp"
+  "${NVN}/pool_changes.cpp"
+  "${NVN}/pool_copy.cpp"
   "${NVN}/pools.cpp"
   "${NVN}/samplers.cpp"
   "${NVN}/trial_bench.cpp"
   "${NVN}/trial_ways.cpp"
   "${NVN}/vulkan_libraries.cpp"
-  "${SWITCHPORT}/src/switchport/memory/host_pages_posix.cpp")
+  "${SWITCHPORT}/src/switchport/cpu/system_tick.cpp"
+  "${SWITCHPORT}/src/switchport/memory/host_pages_posix.cpp"
+  "${SWITCHPORT}/src/switchport/timeline/timeline.cpp")
 target_include_directories(cardtrial PRIVATE "${SWITCHPORT}/src")
 target_include_directories(cardtrial SYSTEM PRIVATE
   "${SWITCHPORT_VULKAN_HEADERS}/include"
