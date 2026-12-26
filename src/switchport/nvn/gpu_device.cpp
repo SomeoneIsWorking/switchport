@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <iterator>
 #include <stdexcept>
 #include <string_view>
 #include <vector>
@@ -146,6 +147,23 @@ bool has_all(std::span<const VkExtensionProperties> extensions, std::span<const 
   });
 }
 
+/// Takes the features of extensions that a driver does not have out of the chain; a trial goes on without them.
+void leave_out_missing(FeatureChain &features, std::span<const VkExtensionProperties> found) {
+  const auto keep = [&](const auto &structure, const char *extension) {
+    if (!has(found, extension)) {
+      features.leave_out(structure);
+    }
+  };
+  keep(features.robustness, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
+  keep(features.depth_clip_control, VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME);
+  keep(features.depth_clip_enable, VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME);
+  keep(features.border_color, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
+  keep(features.provoking_vertex, VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME);
+  keep(features.list_restart, VK_EXT_PRIMITIVE_TOPOLOGY_LIST_RESTART_EXTENSION_NAME);
+  keep(features.small_indices, VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME);
+  keep(features.divisors, VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
+}
+
 bool has_extensions(VkPhysicalDevice device) {
   const std::vector<VkExtensionProperties> found = extensions_of(device);
   std::string missing;
@@ -187,11 +205,13 @@ void check(VkResult result, const char *what) {
   }
 }
 
-GpuDevice::GpuDevice(std::span<const char *const> instance_extensions, std::optional<ShaderUse> wish) {
+GpuDevice::GpuDevice(std::span<const char *const> instance_extensions,
+                     std::optional<ShaderUse> wish,
+                     DriverNeeds needs) {
   check(volkInitialize(), "find the Vulkan driver");
   create_instance(instance_extensions);
-  pick_physical_device(wish);
-  create_device();
+  pick_physical_device(wish, needs);
+  create_device(needs);
   create_allocator();
 }
 
@@ -221,7 +241,7 @@ void GpuDevice::create_instance(std::span<const char *const> extensions) {
   volkLoadInstanceOnly(instance_);
 }
 
-void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish) {
+void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish, DriverNeeds needs) {
   std::uint32_t count = 0;
   vkEnumeratePhysicalDevices(instance_, &count, nullptr);
   std::vector<VkPhysicalDevice> devices(count);
@@ -231,7 +251,7 @@ void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish) {
     VkPhysicalDeviceProperties properties;
     vkGetPhysicalDeviceProperties(device, &properties);
     if (preference(properties.deviceType) > best && properties.apiVersion >= VK_API_VERSION_1_3 &&
-        has_extensions(device)) {
+        (needs == DriverNeeds::Trial || has_extensions(device))) {
       best = preference(properties.deviceType);
       physical_ = device;
     }
@@ -272,29 +292,41 @@ void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish) {
   queue_family_ = static_cast<std::uint32_t>(found - family.begin());
 }
 
-void GpuDevice::create_device() {
+void GpuDevice::create_device(DriverNeeds needs) {
   // Everything these structures name is wanted wherever the driver has it.
   FeatureChain features;
   vkGetPhysicalDeviceFeatures2(physical_, &features.base);
   const std::vector<VkExtensionProperties> found = extensions_of(physical_);
   const bool objects = has_all(found, kObjectsExtensions) && features.has_objects();
-  const bool pipelines = has_all(found, kPipelinesExtensions) && features.has_dynamic_state();
-  if ((!objects && !pipelines) || features.robustness.nullDescriptor == VK_FALSE) {
+  // A trial's own pipelines hold the state that these extensions would leave out.
+  const bool trial = needs == DriverNeeds::Trial;
+  const bool pipelines = trial || (has_all(found, kPipelinesExtensions) && features.has_dynamic_state());
+  if ((!objects && !pipelines) || (!trial && features.robustness.nullDescriptor == VK_FALSE)) {
     throw std::runtime_error("the graphics driver lacks what the port draws with: update it");
   }
   if (!objects || !pipelines) {
     shader_use_ = objects ? ShaderUse::Objects : ShaderUse::Pipelines;
   }
-  std::vector<const char *> extensions(kDeviceExtensions.begin(), kDeviceExtensions.end());
+  std::vector<const char *> extensions;
+  std::ranges::copy_if(kDeviceExtensions, std::back_inserter(extensions), [&found](const char *name) {
+    return has(found, name);
+  });
+  leave_out_missing(features, found);
   if (shader_use_ == ShaderUse::Objects) {
     extensions.insert(extensions.end(), kObjectsExtensions.begin(), kObjectsExtensions.end());
     features.leave_out(features.dynamic2);
     features.leave_out(features.dynamic3);
     features.leave_out(features.dynamic_vertices);
   } else {
-    extensions.insert(extensions.end(), kPipelinesExtensions.begin(), kPipelinesExtensions.end());
     features.leave_out(features.shader_object);
     features.leave_out(features.descriptor_buffer);
+    if (trial) {
+      features.leave_out(features.dynamic2);
+      features.leave_out(features.dynamic3);
+      features.leave_out(features.dynamic_vertices);
+    } else {
+      extensions.insert(extensions.end(), kPipelinesExtensions.begin(), kPipelinesExtensions.end());
+    }
   }
   lucent::info("gpu", "shaders are used as {}", shader_use_ == ShaderUse::Objects ? "objects" : "pipelines");
   if (has_all(found, kPlacedPagesExtensions) && features.placed_maps.memoryMapPlaced != VK_FALSE &&
@@ -304,6 +336,9 @@ void GpuDevice::create_device() {
   } else if (has_all(found, kImportedPagesExtensions)) {
     shared_pages_ = SharedPages::Imported;
     extensions.insert(extensions.end(), kImportedPagesExtensions.begin(), kImportedPagesExtensions.end());
+    features.leave_out(features.placed_maps);
+  } else if (trial) {
+    shared_pages_ = SharedPages::None;
     features.leave_out(features.placed_maps);
   } else {
     throw std::runtime_error("the graphics driver cannot share memory with the program: update it");
@@ -319,7 +354,11 @@ void GpuDevice::create_device() {
   if (marks_commands_) {
     extensions.insert(extensions.end(), kMarkExtensions.begin(), kMarkExtensions.end());
   }
-  lucent::info("gpu", "the program's memory is {}", shared_pages_ == SharedPages::Placed ? "placed" : "imported");
+  lucent::info("gpu",
+               "the program's memory is {}",
+               shared_pages_ == SharedPages::Placed     ? "placed"
+               : shared_pages_ == SharedPages::Imported ? "imported"
+                                                        : "not shared");
   features.base.features.robustBufferAccess = VK_TRUE;
   features.descriptor_buffer.descriptorBufferCaptureReplay = VK_FALSE;
   features.vulkan12.bufferDeviceAddressCaptureReplay = VK_FALSE;
@@ -359,6 +398,23 @@ void GpuDevice::create_allocator() {
   functions.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
   info.pVulkanFunctions = &functions;
   check(vmaCreateAllocator(&info, &allocator_), "create the memory allocator");
+}
+
+std::vector<DriverExtension> GpuDevice::extensions() const {
+  const std::vector<VkExtensionProperties> found = extensions_of(physical_);
+  std::vector<DriverExtension> all;
+  const auto add = [&](std::span<const char *const> names, std::string_view use) {
+    for (const char *name : names) {
+      all.push_back({.name = name, .use = use, .present = has(found, name)});
+    }
+  };
+  add(kObjectsExtensions, "for shader objects and descriptor buffers");
+  add(kPipelinesExtensions, "for the renderer's pipelines");
+  add(kPlacedPagesExtensions, "one way to share the program's memory");
+  add(kImportedPagesExtensions, "the other way to share the program's memory");
+  add(kDeviceExtensions, "always needed");
+  add(kFaultExtensions, "says why a card was lost");
+  return all;
 }
 
 VkFormatProperties3 GpuDevice::format_properties(VkFormat format) const {

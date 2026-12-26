@@ -66,7 +66,14 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 - `Driver::lose_card()` causes one for a test. The `batch` log channel names every batch with its shaders, to find a player's batch in a run here.
 - `ImageAddresses` knows where images are, to name an address in the report.
 - `shader_trial` looks, after the game is gone, for the work or the shader that loses the card; `trial_shaders.h` holds its own shaders, made
-  from `trial_shaders/`.
+  from `trial_shaders/`. `TrialBench` does the work, `TrialWay` hands it over in one of the two ways of `ShaderUse`.
+- `report_card` tries a card in both ways without a game, for `switchport_try_card` and the Android app `android/card-trial`. It opens the device
+  with `DriverNeeds::Trial`: an extension the driver lacks is a line of the report. Its pipelines hold their own state, so a pass says nothing of the
+  renderer's, which also need the extensions listed. A pass means the card was not lost; what the shaders wrote is not read back.
+- The app keeps its report in `files/report.txt` (`adb shell run-as io.github.someoneisworking.cardtrial cat files/report.txt`), since some phones
+  silence logcat. A report without its end is shown as a failure at the next start.
+- Seen on 2026-12-26 on a HONOR VKJ-NX9 (Adreno 722, Vulkan 1.3.284): pipelines pass. The driver lacks shader objects, descriptor buffers,
+  extended_dynamic_state3 and both ways to share the program's memory, so the renderer cannot open it.
 
 ## Contracts
 

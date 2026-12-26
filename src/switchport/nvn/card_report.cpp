@@ -1,0 +1,113 @@
+#include "switchport/nvn/card_report.h"
+
+#include "switchport/nvn/descriptor_layout.h"
+#include "switchport/nvn/gpu_device.h"
+#include "switchport/nvn/trial_bench.h"
+
+#include <algorithm>
+#include <exception>
+#include <format>
+#include <string>
+
+namespace switchport::nvn {
+
+namespace {
+
+using Line = std::function<void(std::string_view)>;
+
+std::string_view name_of(ShaderUse way) {
+  return way == ShaderUse::Objects ? "Shader objects and descriptor buffers" : "Pipelines and descriptor sets";
+}
+
+void describe(const GpuDevice &device, const Line &line) {
+  VkPhysicalDeviceDriverProperties driver{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
+                                          .pNext = nullptr,
+                                          .driverID = VK_DRIVER_ID_MAX_ENUM,
+                                          .driverName = {},
+                                          .driverInfo = {},
+                                          .conformanceVersion = {}};
+  VkPhysicalDeviceProperties2 card{};
+  card.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+  card.pNext = &driver;
+  vkGetPhysicalDeviceProperties2(device.physical(), &card);
+  std::string info(static_cast<const char *>(driver.driverInfo));
+  std::ranges::replace(info, '\n', ' ');
+  const std::uint32_t version = card.properties.apiVersion;
+  line(std::format("Card: {}", static_cast<const char *>(card.properties.deviceName)));
+  line(std::format("Driver: {} {}, number {:#x}",
+                   static_cast<const char *>(driver.driverName),
+                   info,
+                   card.properties.driverVersion));
+  line(std::format(
+      "Vulkan: {}.{}.{}", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version), VK_API_VERSION_PATCH(version)));
+  std::string_view use;
+  for (const DriverExtension &extension : device.extensions()) {
+    if (extension.use != use) {
+      use = extension.use;
+      line(std::format("Extensions, {}:", use));
+    }
+    line(std::format("  {} {}", extension.present ? "present" : "MISSING", extension.name));
+  }
+}
+
+bool has_objects(const GpuDevice &device) {
+  return std::ranges::all_of(device.extensions(), [](const DriverExtension &extension) {
+    return extension.present || (extension.name != VK_EXT_SHADER_OBJECT_EXTENSION_NAME &&
+                                 extension.name != VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME);
+  });
+}
+
+void try_way(const GpuDevice &device, const Line &line) {
+  line(std::format("{}:", name_of(device.shader_use())));
+  const DescriptorLayout layout(device);
+  TrialBench bench(device, layout);
+  for (const TrialWork work : kTrialWorks) {
+    if (!bench.can(work)) {
+      line(std::format("  not tried: {}, the driver cannot share the program's memory", name_of(work)));
+      continue;
+    }
+    line(std::format("  trying {}", name_of(work)));
+    if (!bench.survives(work)) {
+      line(std::format("RESULT {}: FAIL, {} loses the card", name_of(device.shader_use()), name_of(work)));
+      return;
+    }
+    line("  pass");
+  }
+  line(std::format("RESULT {}: pass", name_of(device.shader_use())));
+}
+
+/// Another way's failure must not keep this one from being tried.
+void guarded(ShaderUse way, const Line &line, const std::function<void()> &trial) {
+  try {
+    trial();
+  } catch (const std::exception &error) {
+    line(std::format("RESULT {}: FAIL, {}", name_of(way), error.what()));
+  }
+}
+
+} // namespace
+
+void report_card(const Line &line) {
+  bool objects = false;
+  guarded(ShaderUse::Pipelines, line, [&] {
+    const GpuDevice device({}, ShaderUse::Pipelines, DriverNeeds::Trial);
+    describe(device, line);
+    objects = has_objects(device);
+    try_way(device, line);
+  });
+  if (!objects) {
+    line(std::format("RESULT {}: not possible, the driver lacks them", name_of(ShaderUse::Objects)));
+  } else {
+    guarded(ShaderUse::Objects, line, [&] {
+      const GpuDevice device({}, ShaderUse::Objects, DriverNeeds::Trial);
+      if (device.shader_use() != ShaderUse::Objects) {
+        line(std::format("RESULT {}: not possible, the driver has them switched off", name_of(ShaderUse::Objects)));
+        return;
+      }
+      try_way(device, line);
+    });
+  }
+  line("End of the trial");
+}
+
+} // namespace switchport::nvn

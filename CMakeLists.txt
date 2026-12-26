@@ -132,7 +132,7 @@ target_include_directories(switchport_texture_view_test SYSTEM PRIVATE external/
 target_link_libraries(switchport_texture_view_test PRIVATE switchport)
 add_test(NAME switchport_texture_view_test COMMAND switchport_texture_view_test)
 
-foreach(tool replay_translation merge_history)
+foreach(tool replay_translation merge_history try_card)
   add_executable(switchport_${tool} EXCLUDE_FROM_ALL tools/${tool}.cpp)
   target_compile_options(switchport_${tool} PRIVATE -Wall -Wextra -Wpedantic -Werror)
   target_link_libraries(switchport_${tool} PRIVATE switchport)

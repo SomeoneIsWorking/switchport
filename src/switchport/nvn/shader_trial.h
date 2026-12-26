@@ -1,8 +1,9 @@
 #pragma once
 
+#include "switchport/nvn/trial_work.h"
+
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -10,17 +11,6 @@
 #include <string>
 
 namespace switchport::nvn {
-
-/// What the trial has the card do, each by itself.
-enum class TrialWork : std::uint8_t {
-  WriteBuffer,
-  WriteImage,
-  Draw,
-  /// A shader with more memory of its own than fits in registers.
-  Spill,
-  /// The same as `WriteBuffer` in memory the program and the card share.
-  WriteShared,
-};
 
 /// A freshly opened graphics card that shaders are made on.
 class TrialCard {

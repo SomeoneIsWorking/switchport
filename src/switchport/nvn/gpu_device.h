@@ -10,7 +10,9 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace switchport::nvn {
 
@@ -23,13 +25,33 @@ enum class SharedPages : std::uint8_t {
   Placed,
   /// The driver takes the program's own pages (VK_EXT_external_memory_host), where it cannot place memory: on Windows.
   Imported,
+  /// The driver can do neither; only a trial goes on then.
+  None,
+};
+
+/// What opening a graphics card asks of its driver.
+enum class DriverNeeds : std::uint8_t {
+  /// All that the renderer draws with.
+  Renderer,
+  /// Vulkan 1.3 and the way shaders are used, to try the card with. What else is there is opened as well.
+  Trial,
+};
+
+/// An extension the renderer looks for.
+struct DriverExtension {
+  std::string_view name;
+  /// What it is for when it is not needed in every case.
+  std::string_view use;
+  bool present = false;
 };
 
 /// The Vulkan device everything here draws with.
 class GpuDevice {
 public:
   /// Without a `wish` the driver decides how shaders are used.
-  explicit GpuDevice(std::span<const char *const> instance_extensions, std::optional<ShaderUse> wish = {});
+  explicit GpuDevice(std::span<const char *const> instance_extensions,
+                     std::optional<ShaderUse> wish = {},
+                     DriverNeeds needs = DriverNeeds::Renderer);
   ~GpuDevice();
   GpuDevice(const GpuDevice &) = delete;
   GpuDevice &operator=(const GpuDevice &) = delete;
@@ -75,6 +97,8 @@ public:
   [[nodiscard]] std::uint32_t subgroup_size() const {
     return subgroup_size_;
   }
+  /// Every extension the renderer looks for, whether the driver has it or not.
+  [[nodiscard]] std::vector<DriverExtension> extensions() const;
   [[nodiscard]] VkFormatProperties3 format_properties(VkFormat format) const;
   void wait_idle() const {
     vkDeviceWaitIdle(device_);
@@ -82,8 +106,8 @@ public:
 
 private:
   void create_instance(std::span<const char *const> extensions);
-  void pick_physical_device(std::optional<ShaderUse> wish);
-  void create_device();
+  void pick_physical_device(std::optional<ShaderUse> wish, DriverNeeds needs);
+  void create_device(DriverNeeds needs);
   void create_allocator();
 
   VkInstance instance_ = VK_NULL_HANDLE;
