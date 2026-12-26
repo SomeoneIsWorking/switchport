@@ -53,7 +53,11 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 | What they read | bytes in a buffer | sets from pools, `DescriptorSets` hides the difference | as Pipelines |
 | Drawing state | set while drawing | set while drawing | `FixedState` is part of the pipeline, the rest is set while drawing |
 | The program's memory | shared | shared | copied |
-| Used for | every driver but NVIDIA's | NVIDIA's, which loses the card on Windows with the former | drivers without what the others need |
+| Used for | every driver but NVIDIA's | NVIDIA's, see below | drivers without what the others need |
+
+NVIDIA's driver (seen with 621.47) gives a vertex shader zeros from a uniform texel buffer when shader objects and descriptor buffers are used together, and
+only then. Found by GitHub user Lexyana82 on a GeForce RTX 3080, in the port and in a small program of their own; NVIDIA's forum has it for another card (thread 392275). With the pair,
+cards were also lost on Windows, probably for the same reason.
 
 `ShaderOptions::use` overrides it. The validation layer sees what a shader reads only with pipelines, so those ways are also for finding faults.
 

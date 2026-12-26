@@ -38,3 +38,6 @@ A batch's shaders do not name the cause when the driver's own memory is at fault
 - Where the driver has VK_NV_device_diagnostic_checkpoints, each command that has the card work is marked (`CommandMarks`), and after a loss the log
   names the commands the card had begun and finished and those in between. Only the first 20000 batches: marks take time. Seen with a driver's
   answers put in by the test only, since AMD's driver lacks it (`switchport_lost_device_test`).
+
+2026-12-26: a player's tests on a GeForce RTX 3080, driver 621.47 (sparks-of-hope issue 0014, found by GitHub user Lexyana82), show a driver fault with shader objects and descriptor buffers
+together: a uniform texel buffer read in a vertex shader gives zeros. Either one alone works. It explains a missing picture. That it also loses the card is likely and not proven.
