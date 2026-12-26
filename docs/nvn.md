@@ -60,6 +60,11 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 `Plain` has no more than a phone's driver has, on every card: `PlainCard` cuts the features and limits down to those of an Adreno 722, whose full list is
 [cards/adreno-722.json](cards/adreno-722.json), so nothing else can be used by accident. Shaders then compute with 32 bits where the program has 64.
 
+Measured on 2026-12-26 on a Radeon RX 6700 XT with a Ryzen 7 5700X, two starts of each at 60 pictures a second, `Plain` against `Pipelines`: no more
+pipelines (Sparks of Hope 326 in a world, 363 in a battle, the same compile time); 9 to 11% more instructions in the whole process; 2 to 5 ms a picture more on the
+renderer's thread. A third of that thread's cycles compare 14 to 25 MB of memory a picture; helper threads and hashes in place of the comparison did not make it shorter.
+The pictures came as evenly. So `Plain` is a choice and not the default on NVIDIA's cards; it has not been tried on one.
+
 ## Looking inside
 
 - `Driver::trace_frame` returns one frame as text: targets, draws with shaders, state, first vertex and uniform words,

@@ -124,7 +124,7 @@ Causes met so far, as a list to check a new fault against:
 | A random standstill | a lost signal between threads | 0010 |
 | Distorted sound | too little sound kept ready for the device's step | 0018 |
 
-Run the Vulkan validation layer early and with `ShaderUse::Pipelines`: only then it sees what shaders read. Vulkan faults that one
+Run the Vulkan validation layer early and with `ShaderUse::Pipelines` or `Plain`: only then it sees what shaders read. Vulkan faults that one
 driver forgives are black screens on another.
 
 ## 4. Make it better than the console
@@ -177,7 +177,7 @@ Before the first release:
 
 - [ ] each game starts, loads a save, reaches a scene of play and closes cleanly, from the packages themselves, on Linux and under Wine
 - [ ] a new player's first start works with only the three files
-- [ ] both `ShaderUse` ways draw the same picture, without complaints of the validation layer that are not understood
+- [ ] all three `ShaderUse` ways draw the same picture, without complaints of the validation layer that are not understood
 - [ ] an Intel, an NVIDIA and an AMD card, or a release note that says which were not tried
 - [ ] a real Windows PC, or a release note that says so
 - [ ] a lost card, a missing file and a wrong version each show their message
