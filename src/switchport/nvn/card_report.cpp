@@ -86,7 +86,7 @@ void try_way(const GpuDevice &device, const Line &line) {
 
 /// The renderer's own parts at work, with results that are looked at.
 void try_plain(const Line &line) {
-  const GpuDevice device({}, ShaderUse::Plain, DriverNeeds::Trial);
+  const GpuDevice device({}, ShaderUse::Plain, DriverNeeds::Renderer);
   if (device.shader_use() != ShaderUse::Plain) {
     line(std::format("RESULT {}: not possible, the driver lacks what it needs", title_of(ShaderUse::Plain)));
     return;

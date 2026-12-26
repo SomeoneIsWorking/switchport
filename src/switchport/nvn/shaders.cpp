@@ -160,23 +160,6 @@ std::optional<std::uint32_t> slot_of(const ShaderResource &resource) {
 
 } // namespace
 
-VkShaderStageFlagBits vulkan_stage(NVNshaderStage stage) {
-  switch (stage) {
-  case NVN_SHADER_STAGE_FRAGMENT:
-    return VK_SHADER_STAGE_FRAGMENT_BIT;
-  case NVN_SHADER_STAGE_GEOMETRY:
-    return VK_SHADER_STAGE_GEOMETRY_BIT;
-  case NVN_SHADER_STAGE_TESS_CONTROL:
-    return VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT;
-  case NVN_SHADER_STAGE_TESS_EVALUATION:
-    return VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
-  case NVN_SHADER_STAGE_COMPUTE:
-    return VK_SHADER_STAGE_COMPUTE_BIT;
-  default:
-    return VK_SHADER_STAGE_VERTEX_BIT;
-  }
-}
-
 std::uint16_t sampler_kind(NVNtextureTarget target) {
   switch (target) {
   case NVN_TEXTURE_TARGET_1D:
