@@ -126,6 +126,12 @@ target_compile_options(switchport_sound_test PRIVATE -Wall -Wextra -Wpedantic -W
 target_link_libraries(switchport_sound_test PRIVATE switchport SDL3::SDL3)
 add_test(NAME switchport_sound_test COMMAND switchport_sound_test ${CMAKE_CURRENT_BINARY_DIR})
 
+add_executable(switchport_texture_view_test EXCLUDE_FROM_ALL tests/texture_view_test.cpp)
+target_compile_options(switchport_texture_view_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_include_directories(switchport_texture_view_test SYSTEM PRIVATE external/nvn)
+target_link_libraries(switchport_texture_view_test PRIVATE switchport)
+add_test(NAME switchport_texture_view_test COMMAND switchport_texture_view_test)
+
 foreach(tool replay_translation merge_history)
   add_executable(switchport_${tool} EXCLUDE_FROM_ALL tools/${tool}.cpp)
   target_compile_options(switchport_${tool} PRIVATE -Wall -Wextra -Wpedantic -Werror)

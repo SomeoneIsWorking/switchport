@@ -668,8 +668,7 @@ ResolvedView ImageStore::view(TextureInfo &texture, const TextureViewRecord &vie
   result.extent = texture.shape.extent(result.first_level);
   const std::uint32_t slices =
       image.volume && use != ViewUse::Sampled && use != ViewUse::Storage ? result.extent.depth : image.layers;
-  result.layers =
-      is_set(TextureViewRecord::kLayers) ? std::max<std::uint32_t>(view.layer_count, 1) : slices - result.first_layer;
+  result.layers = view.layers_of(slices);
   if (use == ViewUse::Copy) {
     return result;
   }
@@ -707,10 +706,7 @@ VkImageView ImageStore::create_view(const Image &image, const ViewKey &key, cons
     layers = 6;
   }
   const bool one_level = key.use != ViewUse::Sampled;
-  const std::uint32_t levels = one_level ? 1
-                               : (key.view.set & TextureViewRecord::kLevels) != 0
-                                   ? std::max<std::uint32_t>(key.view.level_count, 1)
-                                   : image.levels - range.first_level;
+  const std::uint32_t levels = one_level ? 1 : key.view.levels_of(image.levels);
   const VkImageViewCreateInfo info{
       .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
       .pNext = &usage_info,
@@ -724,7 +720,7 @@ VkImageView ImageStore::create_view(const Image &image, const ViewKey &key, cons
                      .a = component(key.swizzle[3], format)},
       .subresourceRange = {.aspectMask = aspects,
                            .baseMipLevel = range.first_level,
-                           .levelCount = std::min(levels, image.levels - range.first_level),
+                           .levelCount = levels,
                            .baseArrayLayer = image.volume && type == VK_IMAGE_VIEW_TYPE_3D ? 0 : range.first_layer,
                            .layerCount = layers}};
   VkImageViewCreateInfo plain = info;

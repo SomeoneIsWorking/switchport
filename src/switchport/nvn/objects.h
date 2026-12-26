@@ -7,6 +7,7 @@
 
 #include <nvn.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -90,6 +91,20 @@ struct TextureViewRecord {
   std::uint8_t reserved = 0;
 
   bool operator==(const TextureViewRecord &) const = default;
+
+  /// How many of a texture's levels and layers the view has. A count of 0 stands for all from the first on.
+  [[nodiscard]] std::uint32_t levels_of(std::uint32_t all) const {
+    return (set & kLevels) == 0 ? all : count_of(all, first_level, level_count);
+  }
+  [[nodiscard]] std::uint32_t layers_of(std::uint32_t all) const {
+    return (set & kLayers) == 0 ? all : count_of(all, first_layer, layer_count);
+  }
+
+private:
+  static std::uint32_t count_of(std::uint32_t all, std::uint32_t first, std::uint32_t count) {
+    const std::uint32_t rest = all > first ? all - first : 1;
+    return count == 0 ? rest : std::min(count, rest);
+  }
 };
 static_assert(sizeof(TextureViewRecord) == 16);
 

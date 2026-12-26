@@ -71,6 +71,7 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 ## Contracts
 
 - A shader that reads layers where the program bound a texture without them, or the reverse, gets a view of the kind it reads: the console takes either.
+- A view with a count of 0 has all levels or layers from its first on (`TextureViewRecord::levels_of`, `layers_of`).
   One of other dimensions, such as a flat texture for a volume, reads as nothing bound. Vulkan allows neither as it is.
 - The renderer, its images and its stream belong to the render thread. Creating pools, textures, samplers and programs
   is safe from any guest thread.

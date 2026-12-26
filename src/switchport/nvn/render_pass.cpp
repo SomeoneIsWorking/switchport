@@ -29,10 +29,7 @@ void RenderPass::set_targets(const SetRenderTargets &targets) {
     const VkExtent3D extent = shape.extent(levels ? use.view.first_level : 0);
     extent_.width = std::min(extent_.width, extent.width);
     extent_.height = std::min(extent_.height, extent.height);
-    const bool some_layers = (use.view.set & TextureViewRecord::kLayers) != 0;
-    layers_ = std::min(layers_,
-                       some_layers ? std::max<std::uint32_t>(use.view.layer_count, 1)
-                                   : std::max(shape.layers(), extent.depth));
+    layers_ = std::min(layers_, use.view.layers_of(std::max(shape.layers(), extent.depth)));
     shape_.samples = static_cast<VkSampleCountFlagBits>(std::max(shape.samples, 1U));
   };
   for (std::uint32_t i = 0; i < shape_.colors; ++i) {
