@@ -109,8 +109,10 @@ void Transfers::run(const CopyBufferTexture &command) {
         stream_.commands(), buffer->pool->buffer(), where.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
   } else {
     // Between rows the bytes stay as they are.
-    pools_.will_write(
-        *buffer, size, row == tight_row && slice == row * rows ? PoolChanges::Writes::Whole : PoolChanges::Writes::Somewhere);
+    pools_.will_write(*buffer,
+                      size,
+                      row == tight_row && slice == row * rows ? PoolChanges::Writes::Whole
+                                                              : PoolChanges::Writes::Somewhere);
     vkCmdCopyImageToBuffer(
         stream_.commands(), where.image, VK_IMAGE_LAYOUT_GENERAL, buffer->pool->buffer(), 1, &region);
   }

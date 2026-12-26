@@ -165,8 +165,7 @@ VkPipeline Pipelines::create(const Key &key) {
       VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_DOMAIN_ORIGIN_STATE_CREATE_INFO);
   patches.domainOrigin = VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT;
   tessellation.pNext = &patches;
-  auto viewports =
-      left_open<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
+  auto viewports = left_open<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
   auto depth_range = left_open<VkPipelineViewportDepthClipControlCreateInfoEXT>(
       VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT);
   depth_range.negativeOneToOne = key.state.near_is_minus_w;
@@ -195,12 +194,12 @@ VkPipeline Pipelines::create(const Key &key) {
   blend.attachmentCount = key.color_count;
   blend.pAttachments = key.state.blend.data();
   blend.logicOpEnable = key.state.logic;
-  const VkPipelineDynamicStateCreateInfo dynamic{.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-                                                 .pNext = nullptr,
-                                                 .flags = 0,
-                                                 .dynamicStateCount = static_cast<std::uint32_t>(
-                                                     kDynamicState.size() - (all_dynamic_ ? 0 : kFixedStates)),
-                                                 .pDynamicStates = kDynamicState.data()};
+  const VkPipelineDynamicStateCreateInfo dynamic{
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+      .pNext = nullptr,
+      .flags = 0,
+      .dynamicStateCount = static_cast<std::uint32_t>(kDynamicState.size() - (all_dynamic_ ? 0 : kFixedStates)),
+      .pDynamicStates = kDynamicState.data()};
   const VkGraphicsPipelineCreateInfo info{.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                                           .pNext = &targets,
                                           .flags = 0,

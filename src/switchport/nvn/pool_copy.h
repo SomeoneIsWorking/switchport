@@ -29,7 +29,8 @@ public:
   [[nodiscard]] PoolChanges &changes() {
     return changes_;
   }
-  /// Records what goes to the card before the batch, and what comes back from it after. Nothing may follow in the batch.
+  /// Records what goes to the card before the batch, and what comes back from it after. Nothing may follow in the
+  /// batch.
   Traffic exchange(GpuStream &stream);
 
 private:

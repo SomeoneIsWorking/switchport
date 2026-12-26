@@ -112,8 +112,8 @@ struct MappingRequest {
   std::uint64_t storage_class;
 };
 
-/// All live memory pools. Pools the CPU can reach are used where they are, or copied where the graphics card cannot share
-/// them; the others get memory of the graphics card.
+/// All live memory pools. Pools the CPU can reach are used where they are, or copied where the graphics card cannot
+/// share them; the others get memory of the graphics card.
 class PoolStore {
 public:
   explicit PoolStore(const GpuDevice &device) : device_(device) {}
@@ -133,7 +133,8 @@ public:
   /// The program's memory behind a GPU address, also of pools it may no longer write.
   [[nodiscard]] const std::uint8_t *memory(VkDeviceAddress address, std::uint64_t size) const;
 
-  /// The batch being recorded has the graphics card read, or write, what is at a place. Only the renderer's thread says so.
+  /// The batch being recorded has the graphics card read, or write, what is at a place. Only the renderer's thread says
+  /// so.
   void will_read(const PoolPlace &place, std::uint64_t size);
   void will_write(const PoolPlace &place, std::uint64_t size, PoolChanges::Writes writes);
   /// Records what the copies of pools need before and after the batch. Nothing may follow in it.

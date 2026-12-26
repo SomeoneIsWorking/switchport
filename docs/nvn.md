@@ -18,10 +18,17 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 
 | Pool | On the host |
 |---|---|
-| The CPU may touch it | Vulkan memory placed at the guest's own address; ordinary pages with the same content return when the pool ends. A driver that cannot place memory, as on Windows, takes the guest's own pages instead |
+| The CPU may touch it | Vulkan memory placed at the guest's own address; ordinary pages with the same content return when the pool ends. A driver that cannot place memory, as on Windows, takes the guest's own pages instead. `ShaderUse::Plain` shares nothing: the pool has a copy on the card, see below |
 | No CPU access | A buffer on the graphics card, filled from the guest memory at first use |
 | Virtual | Addresses only, with a table of what is mapped where |
 
+- `PoolCopy` keeps a pool and its copy alike, batch by batch. The renderer says what a batch reads and writes of it (`PoolStore::will_read`,
+  `will_write`); whatever binds or copies pool memory has to. `PoolChanges` compares those blocks of 4 KB with what the card has and sends the words that differ
+  before the batch. What the batch wrote is copied back after it, before its fence counts as reached: all of a transfer's target, and of what a shader may write the words that changed.
+- A program tells of its writes with a flush, and a flushed block is compared in every batch that uses it. Flushes alone are not enough: Sparks of
+  Hope never flushes meshes it loads, which the console's card sees once the cache lets go of them. So every used block is compared at least once
+  a picture. A pool outside the CPU's cache is compared in every batch.
+- A word that a shader writes with the value it had is not brought back, so a program that resets such a word without a flush would not see it.
 - A texture is a Vulkan image filled from its storage. Before a use its storage is compared by hash when the program may have written
   it: for a pool in the CPU's cache after a flush of that part (`nvn/flush_counts.h`), for one outside it once a frame. An image the GPU wrote goes back to storage at the end of the batch when the CPU may read it.
 - Textures of different formats or shapes at one storage have an image each. Before one is used it takes over the first
@@ -36,17 +43,22 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 - A port can draw on ASTC pictures it knows by content (`nvn/redrawn_pictures.h`). Their format is then always decoded, and
   `redraw()` uploads them again from the program's memory, so a change shows while the program runs.
 
-## Two ways to the driver
+## Three ways to the driver
 
-`ShaderUse` says how shaders and what they read are handed over. `GpuDevice` opens the card for one of the two, and nothing of the other is switched on.
+`ShaderUse` says how the card is used. `GpuDevice` opens it for one of the three, and nothing of the others is switched on.
 
-| | Objects | Pipelines |
-|---|---|---|
-| Shaders | `VkShaderEXT`, compiled in the background as soon as they are known | modules; `Pipelines` compiles a pipeline at its first draw |
-| What they read | bytes in a buffer | sets from pools, `DescriptorSets` hides the difference |
-| Used for | every driver but NVIDIA's | NVIDIA's, which loses the card on Windows with the former; and drivers without shader objects |
+| | Objects | Pipelines | Plain |
+|---|---|---|---|
+| Shaders | `VkShaderEXT`, compiled in the background as soon as they are known | modules; `Pipelines` compiles a pipeline at its first draw | as Pipelines |
+| What they read | bytes in a buffer | sets from pools, `DescriptorSets` hides the difference | as Pipelines |
+| Drawing state | set while drawing | set while drawing | `FixedState` is part of the pipeline, the rest is set while drawing |
+| The program's memory | shared | shared | copied |
+| Used for | every driver but NVIDIA's | NVIDIA's, which loses the card on Windows with the former | drivers without what the others need |
 
-`ShaderOptions::use` overrides it. The validation layer sees what a shader reads only with pipelines, so that way is also for finding faults.
+`ShaderOptions::use` overrides it. The validation layer sees what a shader reads only with pipelines, so those ways are also for finding faults.
+
+`Plain` has no more than a phone's driver has, on every card: `PlainCard` cuts the features and limits down to those of an Adreno 722, whose full list is
+[cards/adreno-722.json](cards/adreno-722.json), so nothing else can be used by accident. Shaders then compute with 32 bits where the program has 64.
 
 ## Looking inside
 
@@ -66,14 +78,17 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 - `Driver::lose_card()` causes one for a test. The `batch` log channel names every batch with its shaders, to find a player's batch in a run here.
 - `ImageAddresses` knows where images are, to name an address in the report.
 - `shader_trial` looks, after the game is gone, for the work or the shader that loses the card; `trial_shaders.h` holds its own shaders, made
-  from `trial_shaders/`. `TrialBench` does the work, `TrialWay` hands it over in one of the two ways of `ShaderUse`.
-- `report_card` tries a card in both ways without a game, for `switchport_try_card` and the Android app `android/card-trial`. It opens the device
-  with `DriverNeeds::Trial`: an extension the driver lacks is a line of the report. Its pipelines hold their own state, so a pass says nothing of the
-  renderer's, which also need the extensions listed. A pass means the card was not lost; what the shaders wrote is not read back.
+  from `trial_shaders/`. `TrialBench` does the work, `TrialWay` hands it over in one of the first two ways of `ShaderUse`.
+- `PlainTrial` tries the third way with the renderer's own pools, pipelines, sets and drawing state, opens the device with all the renderer needs, and compares
+  what the card made: memory both sides change over 40 batches, a draw with vertices, blending, a channel mask.
+- `report_card` tries a card in every way without a game, for `switchport_try_card` and the Android app `android/card-trial`. It opens the device
+  with `DriverNeeds::Trial`: an extension the driver lacks is a line of the report. For the first two ways the pipelines hold their own state, so a pass says nothing of the
+  renderer's, which also need the extensions listed, and means only that the card was not lost.
 - The app keeps its report in `files/report.txt` (`adb shell run-as io.github.someoneisworking.cardtrial cat files/report.txt`), since some phones
   silence logcat. A report without its end is shown as a failure at the next start.
-- Seen on 2026-12-26 on a HONOR VKJ-NX9 (Adreno 722, Vulkan 1.3.284): pipelines pass. The driver lacks shader objects, descriptor buffers,
-  extended_dynamic_state3 and both ways to share the program's memory, so the renderer cannot open it.
+- Seen on 2026-12-26 on a HONOR VKJ-NX9 (Adreno 722, Vulkan 1.3.284): pipelines and the plain way pass. The driver lacks shader objects, descriptor buffers,
+  extended_dynamic_state3 and both ways to share the program's memory, so the plain way is the only one the renderer can use there. Not tried on it: textures,
+  depth, indexed and indirect draws, texel buffers.
 
 ## Contracts
 

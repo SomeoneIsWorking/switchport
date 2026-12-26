@@ -348,13 +348,15 @@ void PlainTrial::end_picture() {
   vkCmdEndRendering(commands);
   full_barrier(commands);
   constexpr std::uint64_t kBytes = std::uint64_t{kSide} * kSide * sizeof(Color);
-  const VkBufferImageCopy region{
-      .bufferOffset = kPixels,
-      .bufferRowLength = 0,
-      .bufferImageHeight = 0,
-      .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1},
-      .imageOffset = {},
-      .imageExtent = {.width = kSide, .height = kSide, .depth = 1}};
+  const VkBufferImageCopy region{.bufferOffset = kPixels,
+                                 .bufferRowLength = 0,
+                                 .bufferImageHeight = 0,
+                                 .imageSubresource = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+                                                      .mipLevel = 0,
+                                                      .baseArrayLayer = 0,
+                                                      .layerCount = 1},
+                                 .imageOffset = {},
+                                 .imageExtent = {.width = kSide, .height = kSide, .depth = 1}};
   pools_.will_write({.pool = pool_, .offset = kPixels}, kBytes, PoolChanges::Writes::Whole);
   vkCmdCopyImageToBuffer(commands, picture_, VK_IMAGE_LAYOUT_GENERAL, pool_->buffer(), 1, &region);
 }

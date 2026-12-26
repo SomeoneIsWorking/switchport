@@ -36,7 +36,8 @@ void add(std::vector<PoolChanges::Range> &changes, std::uint64_t begin, std::uin
 PoolChanges::PoolChanges(std::uint8_t *memory, std::uint64_t size, bool told)
     : memory_(memory), size_(size), told_(told),
       known_(reinterpret_cast<std::uint8_t *>(memory::host::allocate(size))), // NOLINT(performance-no-int-to-ptr)
-      wrote_(size / (kBlock * kBits) + 1), used_(wrote_.size()), sent_(wrote_.size()), looked_at_(wrote_.size()), first_used_(wrote_.size()) {}
+      wrote_(size / (kBlock * kBits) + 1), used_(wrote_.size()), sent_(wrote_.size()), looked_at_(wrote_.size()),
+      first_used_(wrote_.size()) {}
 
 PoolChanges::~PoolChanges() {
   memory::host::unreserve(reinterpret_cast<std::uint64_t>(known_), size_);
@@ -132,7 +133,8 @@ std::vector<PoolChanges::Range> PoolChanges::take_changes() {
     const std::uint64_t wrote =
         (wrote_[word].load(std::memory_order_relaxed) & used) == 0 ? 0 : wrote_[word].fetch_and(~used);
     const std::uint64_t unsent = used & ~sent_[word];
-    for (std::uint64_t left = told_ ? ((wrote | ~looked_at_[word]) & used) | unsent : used; left != 0; left &= left - 1) {
+    for (std::uint64_t left = told_ ? ((wrote | ~looked_at_[word]) & used) | unsent : used; left != 0;
+         left &= left - 1) {
       const auto bit = static_cast<std::uint64_t>(std::countr_zero(left));
       const std::uint64_t begin = (word * kBits + bit) * kBlock;
       if ((unsent >> bit & 1) == 0) {
@@ -198,8 +200,8 @@ void PoolChanges::bring_back(std::span<const std::uint8_t> result) {
     return;
   }
   const auto differs = [&](std::uint64_t at) {
-    return std::memcmp(result.data() + at, owed.before.data() + at, std::min<std::uint64_t>(kWord, result.size() - at)) !=
-           0;
+    return std::memcmp(
+               result.data() + at, owed.before.data() + at, std::min<std::uint64_t>(kWord, result.size() - at)) != 0;
   };
   for (std::uint64_t block = 0; block < result.size(); block += kBlock) {
     const std::uint64_t end = std::min<std::uint64_t>(block + kBlock, result.size());

@@ -467,9 +467,9 @@ std::uint64_t Bindings::handle_of(const Stage &stage, const ShaderResource &reso
 void Bindings::describe_texels(const ShaderResource &resource, const TextureDescriptor &texture) {
   const TextureInfo &what = *texture.texture;
   Pool *pool = what.pool;
-  const BufferPlace held =
-      pool == nullptr ? BufferPlace{}
-                      : place(pools_.address(*pool) + what.offset, what.layout.size(), resource.is_written);
+  const BufferPlace held = pool == nullptr
+                               ? BufferPlace{}
+                               : place(pools_.address(*pool) + what.offset, what.layout.size(), resource.is_written);
   if (trace_.on()) {
     trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(texture))),
                  resource,

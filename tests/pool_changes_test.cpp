@@ -19,10 +19,8 @@ class Checks {
 public:
   void equal(const char *what, std::uint64_t is, std::uint64_t wanted) {
     if (is != wanted) {
-      std::printf("%s: %#llx, not %#llx\n",
-                  what,
-                  static_cast<unsigned long long>(is),
-                  static_cast<unsigned long long>(wanted));
+      std::printf(
+          "%s: %#llx, not %#llx\n", what, static_cast<unsigned long long>(is), static_cast<unsigned long long>(wanted));
       failed_ = true;
     }
   }

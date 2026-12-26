@@ -23,11 +23,10 @@ public:
   Pipelines &operator=(const Pipelines &) = delete;
 
   /// The shaders by `NVNshaderStage`, null for a stage that is not used.
-  [[nodiscard]] VkPipeline
-  graphics(std::span<const ShaderVariant *const> shaders,
-           const TargetShape &targets,
-           std::uint32_t primitive,
-           const FixedState &state);
+  [[nodiscard]] VkPipeline graphics(std::span<const ShaderVariant *const> shaders,
+                                    const TargetShape &targets,
+                                    std::uint32_t primitive,
+                                    const FixedState &state);
   [[nodiscard]] VkPipeline compute(const ShaderVariant &shader);
   /// Pipelines to draw with that were made so far, and the time that took.
   [[nodiscard]] std::size_t count() const {

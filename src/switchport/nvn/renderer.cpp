@@ -564,25 +564,15 @@ void Renderer::draw(const DrawIndirect &command) {
   }
   if (!indexed) {
     if (count) {
-      vkCmdDrawIndirectCount(commands,
-                             buffer,
-                             arguments->offset,
-                             count->pool->buffer(),
-                             count->offset,
-                             command.max_draws,
-                             stride);
+      vkCmdDrawIndirectCount(
+          commands, buffer, arguments->offset, count->pool->buffer(), count->offset, command.max_draws, stride);
     } else {
       vkCmdDrawIndirect(commands, buffer, arguments->offset, 1, 0);
     }
   } else if (bind_indices(command.indices, command.index_type, kUnknownCount)) {
     if (count) {
-      vkCmdDrawIndexedIndirectCount(commands,
-                                    buffer,
-                                    arguments->offset,
-                                    count->pool->buffer(),
-                                    count->offset,
-                                    command.max_draws,
-                                    stride);
+      vkCmdDrawIndexedIndirectCount(
+          commands, buffer, arguments->offset, count->pool->buffer(), count->offset, command.max_draws, stride);
     } else {
       vkCmdDrawIndexedIndirect(commands, buffer, arguments->offset, 1, 0);
     }

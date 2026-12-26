@@ -13,8 +13,8 @@
 
 namespace switchport::nvn {
 
-/// Tries `ShaderUse::Plain` with the renderer's own parts: memory pools with their copies, pipelines, descriptor sets and
-/// drawing state. Unlike `TrialBench`, it looks at what the card made.
+/// Tries `ShaderUse::Plain` with the renderer's own parts: memory pools with their copies, pipelines, descriptor sets
+/// and drawing state. Unlike `TrialBench`, it looks at what the card made.
 class PlainTrial {
 public:
   enum class Work : std::uint8_t {
