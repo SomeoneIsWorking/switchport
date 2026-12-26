@@ -103,7 +103,8 @@ private:
   driver_constants(const Stage &stage, NVNshaderStage which, const std::array<std::uint32_t, 3> &groups);
   [[nodiscard]] Transient handle_table(const Stage &stage);
   /// The part of a range that is inside its memory pool.
-  [[nodiscard]] BufferPlace place(VkDeviceAddress address, std::uint64_t size) const;
+  /// The buffer behind an address for the draw or dispatch being prepared, which may also write it.
+  [[nodiscard]] BufferPlace place(VkDeviceAddress address, std::uint64_t size, bool is_written) const;
   void begin_set(DescriptorSets::Kind kind, std::uint32_t bytes);
 
   const GpuDevice &device_;

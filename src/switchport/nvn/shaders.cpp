@@ -361,7 +361,7 @@ ShaderStore::translate(const ShaderCode &code, const ShaderState &state, const B
   request.workgroup = code.workgroup;
   request.shared_memory_bytes = code.shared_memory;
   request.local_memory_bytes = kLocalMemory;
-  request.host = kHostFloat64 | kHostSnormBufferTextures | kHostLayerFromVertex;
+  request.host = (device_.computes_doubles() ? kHostFloat64 : 0) | kHostSnormBufferTextures | kHostLayerFromVertex;
   request.state = state.flags;
   request.subgroup_size = static_cast<std::int32_t>(device_.subgroup_size());
   request.storage_offset_alignment = static_cast<std::int32_t>(device_.limits().minStorageBufferOffsetAlignment);
@@ -451,7 +451,7 @@ void ShaderStore::write(const ShaderCode &code, std::span<const std::uint32_t> w
 }
 
 void ShaderStore::destroy(const ShaderVariant &variant) const {
-  if (device_.shader_use() == ShaderUse::Pipelines) {
+  if (uses_pipelines(device_.shader_use())) {
     vkDestroyShaderModule(device_.handle(), variant.module, nullptr);
   } else {
     vkDestroyShaderEXT(device_.handle(), variant.handle, nullptr);
@@ -483,7 +483,7 @@ void ShaderStore::create(ShaderVariant &variant, const ShaderCode &code, std::sp
                                       .flags = 0,
                                       .codeSize = words.size_bytes(),
                                       .pCode = words.data()};
-  const VkResult result = device_.shader_use() == ShaderUse::Pipelines
+  const VkResult result = uses_pipelines(device_.shader_use())
                               ? vkCreateShaderModule(device_.handle(), &info, nullptr, &variant.module)
                               : create_object(variant, code, words);
   if (result != VK_SUCCESS) {

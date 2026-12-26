@@ -15,7 +15,7 @@ namespace {
 
 using Line = std::function<void(std::string_view)>;
 
-std::string_view name_of(ShaderUse way) {
+std::string_view title_of(ShaderUse way) {
   return way == ShaderUse::Objects ? "Shader objects and descriptor buffers" : "Pipelines and descriptor sets";
 }
 
@@ -58,7 +58,7 @@ bool has_objects(const GpuDevice &device) {
 }
 
 void try_way(const GpuDevice &device, const Line &line) {
-  line(std::format("{}:", name_of(device.shader_use())));
+  line(std::format("{}:", title_of(device.shader_use())));
   const DescriptorLayout layout(device);
   TrialBench bench(device, layout);
   for (const TrialWork work : kTrialWorks) {
@@ -68,12 +68,12 @@ void try_way(const GpuDevice &device, const Line &line) {
     }
     line(std::format("  trying {}", name_of(work)));
     if (!bench.survives(work)) {
-      line(std::format("RESULT {}: FAIL, {} loses the card", name_of(device.shader_use()), name_of(work)));
+      line(std::format("RESULT {}: FAIL, {} loses the card", title_of(device.shader_use()), name_of(work)));
       return;
     }
     line("  pass");
   }
-  line(std::format("RESULT {}: pass", name_of(device.shader_use())));
+  line(std::format("RESULT {}: pass", title_of(device.shader_use())));
 }
 
 /// Another way's failure must not keep this one from being tried.
@@ -81,7 +81,7 @@ void guarded(ShaderUse way, const Line &line, const std::function<void()> &trial
   try {
     trial();
   } catch (const std::exception &error) {
-    line(std::format("RESULT {}: FAIL, {}", name_of(way), error.what()));
+    line(std::format("RESULT {}: FAIL, {}", title_of(way), error.what()));
   }
 }
 
@@ -96,12 +96,12 @@ void report_card(const Line &line) {
     try_way(device, line);
   });
   if (!objects) {
-    line(std::format("RESULT {}: not possible, the driver lacks them", name_of(ShaderUse::Objects)));
+    line(std::format("RESULT {}: not possible, the driver lacks them", title_of(ShaderUse::Objects)));
   } else {
     guarded(ShaderUse::Objects, line, [&] {
       const GpuDevice device({}, ShaderUse::Objects, DriverNeeds::Trial);
       if (device.shader_use() != ShaderUse::Objects) {
-        line(std::format("RESULT {}: not possible, the driver has them switched off", name_of(ShaderUse::Objects)));
+        line(std::format("RESULT {}: not possible, the driver has them switched off", title_of(ShaderUse::Objects)));
         return;
       }
       try_way(device, line);

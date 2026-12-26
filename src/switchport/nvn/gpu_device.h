@@ -25,13 +25,13 @@ enum class SharedPages : std::uint8_t {
   Placed,
   /// The driver takes the program's own pages (VK_EXT_external_memory_host), where it cannot place memory: on Windows.
   Imported,
-  /// The driver can do neither; only a trial goes on then.
+  /// They have a copy each, which `PoolCopy` keeps alike.
   None,
 };
 
 /// What opening a graphics card asks of its driver.
 enum class DriverNeeds : std::uint8_t {
-  /// All that the renderer draws with.
+  /// All that the renderer draws with in one of the ways of `ShaderUse`.
   Renderer,
   /// Vulkan 1.3 and the way shaders are used, to try the card with. What else is there is opened as well.
   Trial,
@@ -94,6 +94,10 @@ public:
   [[nodiscard]] bool marks_commands() const {
     return marks_commands_;
   }
+  /// Shaders may use numbers of 64 bits.
+  [[nodiscard]] bool computes_doubles() const {
+    return computes_doubles_;
+  }
   [[nodiscard]] std::uint32_t subgroup_size() const {
     return subgroup_size_;
   }
@@ -123,6 +127,7 @@ private:
   SharedPages shared_pages_ = SharedPages::Placed;
   bool explains_faults_ = false;
   bool marks_commands_ = false;
+  bool computes_doubles_ = false;
 };
 
 /// A buffer the renderer owns, with its address and, when the CPU can write it, its mapping.

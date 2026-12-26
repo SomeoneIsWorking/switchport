@@ -54,6 +54,8 @@ void Transfers::run(const CopyBuffer &command) {
                             .dstOffset = target->offset,
                             .size = std::min({command.size, source->left(), target->left()})};
   if (region.size > 0) {
+    pools_.will_read(*source, region.size);
+    pools_.will_write(*target, region.size, PoolChanges::Writes::Whole);
     vkCmdCopyBuffer(stream_.commands(), source->pool->buffer(), target->pool->buffer(), 1, &region);
   }
 }
@@ -82,10 +84,9 @@ void Transfers::run(const CopyBufferTexture &command) {
                 command.image_stride);
   const Place where =
       place(command.texture, command.region, command.to_texture ? ImageStore::Intent::Write : ImageStore::Intent::Read);
-  const std::uint64_t row =
-      command.row_stride != 0
-          ? command.row_stride
-          : std::uint64_t{(where.extent.width + format.block_width - 1U) / format.block_width} * format.block_bytes;
+  const std::uint64_t tight_row =
+      std::uint64_t{(where.extent.width + format.block_width - 1U) / format.block_width} * format.block_bytes;
+  const std::uint64_t row = command.row_stride != 0 ? command.row_stride : tight_row;
   const std::uint64_t rows = (where.extent.height + format.block_height - 1U) / format.block_height;
   const std::uint64_t slice = command.image_stride != 0 ? command.image_stride : row * rows;
   if (images_.is_unpacked(command.texture.texture->shape.format)) {
@@ -99,10 +100,17 @@ void Transfers::run(const CopyBufferTexture &command) {
                                  .imageSubresource = where.layers,
                                  .imageOffset = where.offset,
                                  .imageExtent = where.extent};
+  // The last row and slice end where their texels do.
+  const std::uint64_t slices = std::uint64_t{where.extent.depth} * where.layers.layerCount;
+  const std::uint64_t size = slice * (slices - 1) + row * (rows - 1) + tight_row;
   if (command.to_texture) {
+    pools_.will_read(*buffer, size);
     vkCmdCopyBufferToImage(
         stream_.commands(), buffer->pool->buffer(), where.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
   } else {
+    // Between rows the bytes stay as they are.
+    pools_.will_write(
+        *buffer, size, row == tight_row && slice == row * rows ? PoolChanges::Writes::Whole : PoolChanges::Writes::Somewhere);
     vkCmdCopyImageToBuffer(
         stream_.commands(), where.image, VK_IMAGE_LAYOUT_GENERAL, buffer->pool->buffer(), 1, &region);
   }
@@ -212,6 +220,7 @@ void Transfers::run(const ClearBuffer &command) {
   if (const auto target = pools_.find(command.address)) {
     const std::uint64_t size = std::min(command.size, target->left()) / 4 * 4;
     if (size > 0) {
+      pools_.will_write(*target, size, PoolChanges::Writes::Whole);
       vkCmdFillBuffer(stream_.commands(), target->pool->buffer(), target->offset, size, command.value);
     }
   }
@@ -252,6 +261,7 @@ void Transfers::run(const UpdateBuffer &command) {
     return;
   }
   const std::uint64_t size = std::min(command.count * sizeof(std::uint32_t), target->left());
+  pools_.will_write(*target, size, PoolChanges::Writes::Whole);
   if (size <= kLargestInlineUpdate) {
     vkCmdUpdateBuffer(stream_.commands(), target->pool->buffer(), target->offset, size, trailing(command));
     return;
@@ -268,6 +278,7 @@ void Transfers::run(const ReportValue &command) {
     return;
   }
   if (const auto target = pools_.find(command.address)) {
+    pools_.will_write(*target, sizeof(command.value), PoolChanges::Writes::Whole);
     vkCmdFillBuffer(stream_.commands(), target->pool->buffer(), target->offset, sizeof(command.value), command.value);
   }
 }

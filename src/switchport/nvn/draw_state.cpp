@@ -55,6 +55,11 @@ VkBlendFactor blend_factor(std::uint8_t function) {
 bool uses_second_source(std::uint8_t function) {
   return function >= NVN_BLEND_FUNC_SRC1_COLOR && function <= NVN_BLEND_FUNC_ONE_MINUS_SRC1_ALPHA;
 }
+VkPolygonMode polygon_mode(std::uint32_t mode) {
+  return mode == NVN_POLYGON_MODE_POINT  ? VK_POLYGON_MODE_POINT
+         : mode == NVN_POLYGON_MODE_LINE ? VK_POLYGON_MODE_LINE
+                                         : VK_POLYGON_MODE_FILL;
+}
 VkBlendOp blend_op(std::uint8_t equation) {
   switch (equation) {
   case NVN_BLEND_EQUATION_SUB:
@@ -343,7 +348,9 @@ void DrawState::apply_viewports(VkCommandBuffer commands) const {
   }
   vkCmdSetViewportWithCount(commands, viewport_count_, viewports.data());
   vkCmdSetScissorWithCount(commands, viewport_count_, scissors.data());
-  vkCmdSetDepthClipNegativeOneToOneEXT(commands, flag(depth_mode_ == NVN_DEPTH_MODE_NEAR_IS_MINUS_W));
+  if (all_dynamic_) {
+    vkCmdSetDepthClipNegativeOneToOneEXT(commands, flag(depth_mode_ == NVN_DEPTH_MODE_NEAR_IS_MINUS_W));
+  }
 }
 
 void DrawState::apply_raster(VkCommandBuffer commands) const {
@@ -353,10 +360,6 @@ void DrawState::apply_raster(VkCommandBuffer commands) const {
   // With the origin below, rows count upwards while Vulkan takes them to go down.
   const bool counter_clockwise = (polygon_.front_face == NVN_FRONT_FACE_CCW) == upper_left();
   vkCmdSetFrontFace(commands, counter_clockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE);
-  vkCmdSetPolygonModeEXT(commands,
-                         polygon_.mode == NVN_POLYGON_MODE_POINT  ? VK_POLYGON_MODE_POINT
-                         : polygon_.mode == NVN_POLYGON_MODE_LINE ? VK_POLYGON_MODE_LINE
-                                                                  : VK_POLYGON_MODE_FILL);
   const std::uint32_t offset_bit = polygon_.mode == NVN_POLYGON_MODE_POINT  ? NVN_POLYGON_OFFSET_ENABLE_POINT
                                    : polygon_.mode == NVN_POLYGON_MODE_LINE ? NVN_POLYGON_OFFSET_ENABLE_LINE
                                                                             : NVN_POLYGON_OFFSET_ENABLE_FILL;
@@ -364,9 +367,12 @@ void DrawState::apply_raster(VkCommandBuffer commands) const {
   vkCmdSetDepthBias(commands, offset_.units, offset_.clamp, offset_.factor);
   vkCmdSetLineWidth(commands, line_width_);
   vkCmdSetRasterizerDiscardEnable(commands, flag(discard_));
-  vkCmdSetDepthClampEnableEXT(commands, flag(depth_clamp_));
-  vkCmdSetDepthClipEnableEXT(commands, flag(!depth_clamp_));
-  vkCmdSetProvokingVertexModeEXT(commands, VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT);
+  if (all_dynamic_) {
+    vkCmdSetPolygonModeEXT(commands, polygon_mode(polygon_.mode));
+    vkCmdSetDepthClampEnableEXT(commands, flag(depth_clamp_));
+    vkCmdSetDepthClipEnableEXT(commands, flag(!depth_clamp_));
+    vkCmdSetProvokingVertexModeEXT(commands, VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT);
+  }
 }
 
 void DrawState::apply_depth(VkCommandBuffer commands, const TargetShape &targets) const {
@@ -398,34 +404,71 @@ void DrawState::apply_stencil_values(VkCommandBuffer commands) const {
   }
 }
 
+FixedState DrawState::gather_fixed(const TargetShape &targets) const {
+  const bool logic = color_.logic_op != NVN_LOGIC_OP_COPY;
+  FixedState state{.near_is_minus_w = flag(depth_mode_ == NVN_DEPTH_MODE_NEAR_IS_MINUS_W),
+                   .polygon_mode = polygon_mode(polygon_.mode),
+                   .depth_clamp = flag(depth_clamp_),
+                   .samples = targets.samples,
+                   .sample_mask = sample_mask_ & (2U << (targets.samples - 1U)) - 1U,
+                   .alpha_to_coverage =
+                       flag(multisample_.alpha_to_coverage != 0 && targets.samples != VK_SAMPLE_COUNT_1_BIT),
+                   .logic = flag(logic)};
+  for (std::uint32_t i = 0; i < targets.colors; ++i) {
+    VkPipelineColorBlendAttachmentState &target = state.blend.at(i);
+    if ((color_.blend_enable >> i & 1) != 0 && !logic) {
+      const BlendStateRecord &blend = blend_.at(i);
+      target = {.blendEnable = VK_TRUE,
+                .srcColorBlendFactor = blend_factor(blend.source_color),
+                .dstColorBlendFactor = blend_factor(blend.destination_color),
+                .colorBlendOp = blend_op(blend.color_equation),
+                .srcAlphaBlendFactor = blend_factor(blend.source_alpha),
+                .dstAlphaBlendFactor = blend_factor(blend.destination_alpha),
+                .alphaBlendOp = blend_op(blend.alpha_equation),
+                .colorWriteMask = 0};
+    }
+    target.colorWriteMask = channels_.mask >> (4 * i) & 0xF;
+  }
+  return state;
+}
+
+const FixedState &DrawState::fixed(const TargetShape &targets) {
+  if (!all_dynamic_ && (dirty_ & (kViewport | kRaster | kBlend)) != 0) {
+    fixed_ = gather_fixed(targets);
+  }
+  return fixed_;
+}
+
 void DrawState::apply_blend(VkCommandBuffer commands, const TargetShape &targets) const {
+  vkCmdSetBlendConstants(commands, blend_color_.data());
+  vkCmdSetLogicOpEXT(commands, static_cast<VkLogicOp>(color_.logic_op));
+  if (!all_dynamic_) {
+    return;
+  }
+  const FixedState state = gather_fixed(targets);
   std::array<VkBool32, kColorTargets> enables{};
   std::array<VkColorBlendEquationEXT, kColorTargets> equations{};
   std::array<VkColorComponentFlags, kColorTargets> masks{};
-  const bool logic = color_.logic_op != NVN_LOGIC_OP_COPY;
   for (std::uint32_t i = 0; i < targets.colors; ++i) {
-    const BlendStateRecord &blend = blend_.at(i);
-    enables.at(i) = flag((color_.blend_enable >> i & 1) != 0 && !logic);
-    equations.at(i) = {.srcColorBlendFactor = blend_factor(blend.source_color),
-                       .dstColorBlendFactor = blend_factor(blend.destination_color),
-                       .colorBlendOp = blend_op(blend.color_equation),
-                       .srcAlphaBlendFactor = blend_factor(blend.source_alpha),
-                       .dstAlphaBlendFactor = blend_factor(blend.destination_alpha),
-                       .alphaBlendOp = blend_op(blend.alpha_equation)};
-    masks.at(i) = channels_.mask >> (4 * i) & 0xF;
+    const VkPipelineColorBlendAttachmentState &target = state.blend.at(i);
+    enables.at(i) = target.blendEnable;
+    equations.at(i) = {.srcColorBlendFactor = target.srcColorBlendFactor,
+                       .dstColorBlendFactor = target.dstColorBlendFactor,
+                       .colorBlendOp = target.colorBlendOp,
+                       .srcAlphaBlendFactor = target.srcAlphaBlendFactor,
+                       .dstAlphaBlendFactor = target.dstAlphaBlendFactor,
+                       .alphaBlendOp = target.alphaBlendOp};
+    masks.at(i) = target.colorWriteMask;
   }
   if (targets.colors > 0) {
     vkCmdSetColorBlendEnableEXT(commands, 0, targets.colors, enables.data());
     vkCmdSetColorBlendEquationEXT(commands, 0, targets.colors, equations.data());
     vkCmdSetColorWriteMaskEXT(commands, 0, targets.colors, masks.data());
   }
-  vkCmdSetBlendConstants(commands, blend_color_.data());
-  vkCmdSetLogicOpEnableEXT(commands, flag(logic));
-  vkCmdSetLogicOpEXT(commands, static_cast<VkLogicOp>(color_.logic_op));
-  vkCmdSetRasterizationSamplesEXT(commands, targets.samples);
-  vkCmdSetSampleMaskEXT(commands, targets.samples, &sample_mask_);
-  vkCmdSetAlphaToCoverageEnableEXT(
-      commands, flag(multisample_.alpha_to_coverage != 0 && targets.samples != VK_SAMPLE_COUNT_1_BIT));
+  vkCmdSetLogicOpEnableEXT(commands, state.logic);
+  vkCmdSetRasterizationSamplesEXT(commands, state.samples);
+  vkCmdSetSampleMaskEXT(commands, state.samples, &state.sample_mask);
+  vkCmdSetAlphaToCoverageEnableEXT(commands, state.alpha_to_coverage);
   vkCmdSetAlphaToOneEnableEXT(commands, VK_FALSE);
 }
 
@@ -470,7 +513,9 @@ void DrawState::apply(VkCommandBuffer commands, const TargetShape &targets, std:
     vkCmdSetPrimitiveTopology(commands, topology(primitive));
     vkCmdSetPrimitiveRestartEnable(commands, flag(restart_.enable != 0));
     vkCmdSetPatchControlPointsEXT(commands, std::max(patch_size_, 1U));
-    vkCmdSetTessellationDomainOriginEXT(commands, VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
+    if (all_dynamic_) {
+      vkCmdSetTessellationDomainOriginEXT(commands, VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
+    }
   }
   if ((dirty_ & kViewport) != 0) {
     apply_viewports(commands);

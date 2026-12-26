@@ -31,9 +31,7 @@ Pool *pool_of(const NVNmemoryPool *pool) {
 }
 
 void note_flush(Pool &pool, std::int64_t offset, std::uint64_t size) {
-  if (pool.flushes) {
-    pool.flushes->note(static_cast<std::uint64_t>(offset), size);
-  }
+  pool.note_write(static_cast<std::uint64_t>(offset), size);
 }
 
 void add_pools(Functions &f, DriverContext c) {
@@ -384,6 +382,7 @@ void copy_texels(const NVNtexture *texture,
     }
   }
   if (write) {
+    pool->note_write(what.offset, what.layout.size());
     ++what.revision;
   }
 }
@@ -405,6 +404,7 @@ void add_textures(Functions &f, DriverContext c) {
         from.shape, from.swizzle, from.reads_stencil, *pool, static_cast<std::uint64_t>(from.offset));
     if (from.packaged_data != nullptr && pool->memory != nullptr) {
       std::memcpy(pool->memory + from.offset, from.packaged_data, to.texture->layout.size());
+      pool->note_write(static_cast<std::uint64_t>(from.offset), to.texture->layout.size());
     }
     return kTrue;
   });

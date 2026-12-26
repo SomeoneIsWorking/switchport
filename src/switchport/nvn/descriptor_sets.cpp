@@ -304,7 +304,7 @@ private:
 
 std::unique_ptr<DescriptorSets>
 make_descriptor_sets(const GpuDevice &device, const DescriptorLayout &layout, GpuStream &stream) {
-  if (device.shader_use() == ShaderUse::Pipelines) {
+  if (uses_pipelines(device.shader_use())) {
     return std::make_unique<PooledSets>(device, layout, stream);
   }
   return std::make_unique<DescriptorBuffers>(device, layout, stream);

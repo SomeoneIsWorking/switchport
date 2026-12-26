@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <type_traits>
 
 namespace switchport::nvn {
 
@@ -23,12 +24,27 @@ struct TargetShape {
   VkFormat stencil_format = VK_FORMAT_UNDEFINED;
 };
 
+/// The state that a driver without VK_EXT_extended_dynamic_state3 has to be given in a pipeline.
+struct FixedState {
+  VkBool32 near_is_minus_w = VK_FALSE;
+  VkPolygonMode polygon_mode = VK_POLYGON_MODE_FILL;
+  VkBool32 depth_clamp = VK_FALSE;
+  VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+  VkSampleMask sample_mask = ~0U;
+  VkBool32 alpha_to_coverage = VK_FALSE;
+  VkBool32 logic = VK_FALSE;
+  /// Only of the targets that are drawn into, and without an equation where nothing is blended.
+  std::array<VkPipelineColorBlendAttachmentState, kColorTargets> blend{};
+};
+static_assert(std::has_unique_object_representations_v<FixedState>, "it is compared and hashed as bytes");
+
 [[nodiscard]] VkPrimitiveTopology topology(std::uint32_t primitive);
 
 /// NVN's fixed-function state: it lasts from command buffer to command buffer, and `apply` gives Vulkan what changed.
 class DrawState {
 public:
-  DrawState() {
+  /// With `all_dynamic`, `apply` sets every state; without, what is in `FixedState` is left to the pipeline.
+  explicit DrawState(bool all_dynamic) : all_dynamic_(all_dynamic) {
     // Programs draw before they ever set a scissor.
     scissors_.fill({.x = 0, .y = 0, .width = kLargestTarget, .height = kLargestTarget});
   }
@@ -44,6 +60,8 @@ public:
   }
 
   void apply(VkCommandBuffer commands, const TargetShape &targets, std::uint32_t primitive);
+  /// What the pipeline of the next draw holds; ask before `apply`. The same for every draw where all state is dynamic.
+  [[nodiscard]] const FixedState &fixed(const TargetShape &targets);
   [[nodiscard]] ShaderState shader_state(const TargetShape &targets, std::uint32_t primitive) const;
   [[nodiscard]] VkRect2D scissor(std::uint32_t index) const;
   [[nodiscard]] const Viewport &viewport() const {
@@ -78,8 +96,11 @@ private:
   void apply_depth(VkCommandBuffer commands, const TargetShape &targets) const;
   void apply_stencil_values(VkCommandBuffer commands) const;
   void apply_blend(VkCommandBuffer commands, const TargetShape &targets) const;
+  [[nodiscard]] FixedState gather_fixed(const TargetShape &targets) const;
   void apply_vertex(VkCommandBuffer commands) const;
 
+  bool all_dynamic_;
+  FixedState fixed_{};
   std::uint32_t dirty_ = kAll;
   NVNwindowOriginMode origin_ = NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
   NVNdepthMode depth_mode_ = NVN_DEPTH_MODE_NEAR_IS_MINUS_W;

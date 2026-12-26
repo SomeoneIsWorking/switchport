@@ -166,7 +166,10 @@ VkDeviceAddress PoolStore::address(Pool &pool) {
   if (pool.address != 0) {
     return pool.address;
   }
-  if (pool.cpu_visible()) {
+  if (pool.cpu_visible() && device_.shared_pages() == SharedPages::None) {
+    pool.copy = std::make_unique<PoolCopy>(device_, pool.memory, pool.size, kPoolUsage, pool.flushes.has_value());
+    pool.address = pool.copy->buffer().address();
+  } else if (pool.cpu_visible()) {
     pool.shared = std::make_unique<SharedMemory>(device_, pool.memory, pool.size);
     pool.address = pool.shared->address();
   } else if (pool.is_virtual()) {
@@ -185,6 +188,7 @@ void PoolStore::remove(Pool *pool) {
   const std::unique_lock lock(mutex_);
   by_address_.erase(pool->address);
   std::erase(unfilled_, pool);
+  std::erase(used_, pool);
   pools_.erase(pool);
 }
 
@@ -214,6 +218,29 @@ const std::uint8_t *PoolStore::memory(VkDeviceAddress address, std::uint64_t siz
   const auto place = find(address);
   return !place || place->pool->memory == nullptr || place->left() < size ? nullptr
                                                                           : place->pool->memory + place->offset;
+}
+
+void PoolStore::will_read(const PoolPlace &place, std::uint64_t size) {
+  if (place.pool->copy != nullptr) {
+    place.pool->copy->changes().will_read(place.offset, size);
+    if (std::ranges::find(used_, place.pool) == used_.end()) {
+      used_.push_back(place.pool);
+    }
+  }
+}
+
+void PoolStore::will_write(const PoolPlace &place, std::uint64_t size, PoolChanges::Writes writes) {
+  if (place.pool->copy != nullptr) {
+    will_read(place, 0);
+    place.pool->copy->changes().will_write(place.offset, size, writes);
+  }
+}
+
+void PoolStore::exchange(GpuStream &stream) {
+  for (Pool *pool : used_) {
+    pool->copy->exchange(stream);
+  }
+  used_.clear();
 }
 
 bool PoolStore::map(Pool &pool, std::span<const MappingRequest> requests) {
