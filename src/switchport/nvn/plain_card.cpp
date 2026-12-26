@@ -33,7 +33,8 @@ void PlainCard::limit(VkPhysicalDeviceVulkan12Features &features) {
 void PlainCard::limit(VkPhysicalDeviceLimits &limits) {
   constexpr std::uint32_t kStorageRange = 0x8000000;
   constexpr VkDeviceSize kOffsets = 64;
-  constexpr VkSampleCountFlags kSamples = VK_SAMPLE_COUNT_1_BIT | VK_SAMPLE_COUNT_2_BIT | VK_SAMPLE_COUNT_4_BIT;
+  constexpr VkSampleCountFlags kSamples =
+      VkSampleCountFlags{VK_SAMPLE_COUNT_1_BIT} | VK_SAMPLE_COUNT_2_BIT | VK_SAMPLE_COUNT_4_BIT;
   limits.maxStorageBufferRange = std::min(limits.maxStorageBufferRange, kStorageRange);
   limits.minStorageBufferOffsetAlignment = std::max(limits.minStorageBufferOffsetAlignment, kOffsets);
   limits.minTexelBufferOffsetAlignment = std::max(limits.minTexelBufferOffsetAlignment, kOffsets);

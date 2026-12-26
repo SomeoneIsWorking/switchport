@@ -416,7 +416,7 @@ FixedState DrawState::gather_fixed(const TargetShape &targets) const {
                    .logic = flag(logic)};
   for (std::uint32_t i = 0; i < targets.colors; ++i) {
     VkPipelineColorBlendAttachmentState &target = state.blend.at(i);
-    if ((color_.blend_enable >> i & 1) != 0 && !logic) {
+    if ((std::uint32_t{color_.blend_enable} >> i & 1U) != 0 && !logic) {
       const BlendStateRecord &blend = blend_.at(i);
       target = {.blendEnable = VK_TRUE,
                 .srcColorBlendFactor = blend_factor(blend.source_color),
@@ -427,7 +427,7 @@ FixedState DrawState::gather_fixed(const TargetShape &targets) const {
                 .alphaBlendOp = blend_op(blend.alpha_equation),
                 .colorWriteMask = 0};
     }
-    target.colorWriteMask = channels_.mask >> (4 * i) & 0xF;
+    target.colorWriteMask = channels_.mask >> (4 * i) & 0xFU;
   }
   return state;
 }

@@ -153,7 +153,7 @@ std::vector<PoolChanges::Range> PoolChanges::take_changes() {
          left &= left - 1) {
       const auto bit = static_cast<std::uint64_t>(std::countr_zero(left));
       const std::uint64_t begin = (word * kBits + bit) * kBlock;
-      if ((unsent >> bit & 1) == 0) {
+      if ((unsent >> bit & 1U) == 0) {
         compared_ += block_size(begin);
         compare_block(begin, changes);
         continue;

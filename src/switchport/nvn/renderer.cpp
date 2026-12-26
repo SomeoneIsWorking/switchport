@@ -469,14 +469,13 @@ void Renderer::bind_vertex_buffers() {
   vkCmdBindVertexBuffers2(stream_.commands(), 0, kVertexStreams, buffers.data(), offsets.data(), sizes.data(), nullptr);
 }
 
-bool Renderer::bind_indices(std::uint64_t address, std::uint32_t type, std::uint32_t count) {
+bool Renderer::bind_indices(std::uint64_t address, std::uint32_t type, std::optional<std::uint32_t> count) {
   const auto place = pools_.find(address);
   if (!place) {
     lucent::error("nvn", "an index buffer at {:#x} is outside of all memory pools", address);
     return false;
   }
-  // What an indirect draw reads is known to the graphics card alone.
-  pools_.will_read(*place, count == kUnknownCount ? place->left() : std::uint64_t{count} << std::min(type, 2U));
+  pools_.will_read(*place, count ? std::uint64_t{*count} << std::min(type, 2U) : place->left());
   const VkIndexType types[] = {VK_INDEX_TYPE_UINT8_EXT, VK_INDEX_TYPE_UINT16, VK_INDEX_TYPE_UINT32};
   vkCmdBindIndexBuffer(stream_.commands(), place->pool->buffer(), place->offset, types[std::min(type, 2U)]);
   return true;
@@ -569,7 +568,7 @@ void Renderer::draw(const DrawIndirect &command) {
     } else {
       vkCmdDrawIndirect(commands, buffer, arguments->offset, 1, 0);
     }
-  } else if (bind_indices(command.indices, command.index_type, kUnknownCount)) {
+  } else if (bind_indices(command.indices, command.index_type, std::nullopt)) {
     if (count) {
       vkCmdDrawIndexedIndirectCount(
           commands, buffer, arguments->offset, count->pool->buffer(), count->offset, command.max_draws, stride);

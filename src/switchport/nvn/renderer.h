@@ -105,8 +105,8 @@ private:
   void
   bind_sets(VkPipelineBindPoint point, std::span<const std::uint32_t> numbers, std::span<const std::uint64_t> sets);
   void bind_vertex_buffers();
-  static constexpr std::uint32_t kUnknownCount = ~0U;
-  bool bind_indices(std::uint64_t address, std::uint32_t type, std::uint32_t count);
+  /// `count` is empty for an indirect draw, whose count only the graphics card knows.
+  bool bind_indices(std::uint64_t address, std::uint32_t type, std::optional<std::uint32_t> count);
   bool draw_quads(const Draw &command);
   void update_support(bool compute);
   void fill_pools();
