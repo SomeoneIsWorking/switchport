@@ -2,6 +2,7 @@
 
 #include "switchport/nvn/descriptor_layout.h"
 #include "switchport/nvn/gpu_device.h"
+#include "switchport/nvn/plain_trial.h"
 #include "switchport/nvn/trial_bench.h"
 
 #include <algorithm>
@@ -16,7 +17,14 @@ namespace {
 using Line = std::function<void(std::string_view)>;
 
 std::string_view title_of(ShaderUse way) {
-  return way == ShaderUse::Objects ? "Shader objects and descriptor buffers" : "Pipelines and descriptor sets";
+  switch (way) {
+  case ShaderUse::Objects:
+    return "Shader objects and descriptor buffers";
+  case ShaderUse::Pipelines:
+    return "Pipelines and descriptor sets";
+  default:
+    return "The plain way";
+  }
 }
 
 void describe(const GpuDevice &device, const Line &line) {
@@ -76,6 +84,27 @@ void try_way(const GpuDevice &device, const Line &line) {
   line(std::format("RESULT {}: pass", title_of(device.shader_use())));
 }
 
+/// The renderer's own parts at work, with results that are looked at.
+void try_plain(const Line &line) {
+  const GpuDevice device({}, ShaderUse::Plain, DriverNeeds::Trial);
+  if (device.shader_use() != ShaderUse::Plain) {
+    line(std::format("RESULT {}: not possible, the driver lacks what it needs", title_of(ShaderUse::Plain)));
+    return;
+  }
+  line(std::format("{}:", title_of(ShaderUse::Plain)));
+  const DescriptorLayout layout(device);
+  PlainTrial trial(device, layout);
+  for (const PlainTrial::Work work : PlainTrial::kWorks) {
+    line(std::format("  trying {}", PlainTrial::name_of(work)));
+    if (const std::string wrong = trial.wrong_with(work); !wrong.empty()) {
+      line(std::format("RESULT {}: FAIL, {}: {}", title_of(ShaderUse::Plain), PlainTrial::name_of(work), wrong));
+      return;
+    }
+    line("  pass");
+  }
+  line(std::format("RESULT {}: pass, {} pipelines", title_of(ShaderUse::Plain), trial.pipelines()));
+}
+
 /// Another way's failure must not keep this one from being tried.
 void guarded(ShaderUse way, const Line &line, const std::function<void()> &trial) {
   try {
@@ -107,6 +136,9 @@ void report_card(const Line &line) {
       try_way(device, line);
     });
   }
+  guarded(ShaderUse::Plain, line, [&] {
+    try_plain(line);
+  });
   line("End of the trial");
 }
 

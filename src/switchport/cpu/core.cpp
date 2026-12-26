@@ -30,14 +30,6 @@ template <typename Value> Value load_guest(std::uint64_t address) {
 
 } // namespace
 
-std::uint64_t system_tick() {
-  const auto now = std::chrono::steady_clock::now().time_since_epoch();
-  const auto nanoseconds =
-      static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());
-  // 19.2 MHz is 12 ticks every 625 ns.
-  return nanoseconds / 625 * 12 + nanoseconds % 625 * 12 / 625;
-}
-
 struct Exclusives::Monitor {
   explicit Monitor(std::size_t cores) : monitor(cores) {}
   Dynarmic::ExclusiveMonitor monitor;
