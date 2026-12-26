@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <string_view>
 
 namespace switchport::nvn {
 
@@ -10,6 +12,32 @@ enum class ShaderUse : std::uint8_t {
   Objects,
   /// Pipelines and descriptor sets, as most programs do: for drivers that fail with the former.
   Pipelines,
+  /// Pipelines that hold more of the state, and a copy of the program's memory: only what `plain_card.h` allows.
+  Plain,
 };
+
+[[nodiscard]] constexpr bool uses_pipelines(ShaderUse use) {
+  return use != ShaderUse::Objects;
+}
+
+[[nodiscard]] constexpr std::string_view name_of(ShaderUse use) {
+  switch (use) {
+  case ShaderUse::Objects:
+    return "objects";
+  case ShaderUse::Pipelines:
+    return "pipelines";
+  default:
+    return "plain";
+  }
+}
+
+[[nodiscard]] constexpr std::optional<ShaderUse> shader_use_named(std::string_view name) {
+  for (const ShaderUse use : {ShaderUse::Objects, ShaderUse::Pipelines, ShaderUse::Plain}) {
+    if (name == name_of(use)) {
+      return use;
+    }
+  }
+  return std::nullopt;
+}
 
 } // namespace switchport::nvn

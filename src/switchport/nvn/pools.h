@@ -3,6 +3,7 @@
 #include "switchport/nvn/flush_counts.h"
 #include "switchport/nvn/gpu_device.h"
 #include "switchport/nvn/objects.h"
+#include "switchport/nvn/pool_copy.h"
 
 #include <atomic>
 #include <map>
@@ -57,6 +58,9 @@ struct Pool {
   /// Set once the pool has a buffer; only then does it have an address.
   std::atomic<VkDeviceAddress> address{0};
   std::unique_ptr<SharedMemory> shared;
+  /// Where the graphics card cannot share the program's memory.
+  std::unique_ptr<PoolCopy> copy;
+  /// For a pool the program cannot touch.
   GpuBuffer device;
 
   /// Only for a pool in the CPU's cache: there the graphics card sees no write before the program flushed it.
@@ -77,7 +81,16 @@ struct Pool {
     return (flags & NVN_MEMORY_POOL_FLAGS_VIRTUAL) != 0;
   }
   [[nodiscard]] VkBuffer buffer() const {
-    return shared != nullptr ? shared->handle() : device.handle();
+    return shared != nullptr ? shared->handle() : copy != nullptr ? copy->buffer().handle() : device.handle();
+  }
+  /// The program, or this driver for it, wrote bytes the graphics card may read next.
+  void note_write(std::uint64_t offset, std::uint64_t bytes) {
+    if (flushes) {
+      flushes->note(offset, bytes);
+    }
+    if (copy != nullptr) {
+      copy->changes().program_wrote(offset, bytes);
+    }
   }
 };
 
@@ -99,7 +112,8 @@ struct MappingRequest {
   std::uint64_t storage_class;
 };
 
-/// All live memory pools. Pools the CPU can reach are used where they are; the others get memory of the graphics card.
+/// All live memory pools. Pools the CPU can reach are used where they are, or copied where the graphics card cannot share
+/// them; the others get memory of the graphics card.
 class PoolStore {
 public:
   explicit PoolStore(const GpuDevice &device) : device_(device) {}
@@ -119,6 +133,12 @@ public:
   /// The program's memory behind a GPU address, also of pools it may no longer write.
   [[nodiscard]] const std::uint8_t *memory(VkDeviceAddress address, std::uint64_t size) const;
 
+  /// The batch being recorded has the graphics card read, or write, what is at a place. Only the renderer's thread says so.
+  void will_read(const PoolPlace &place, std::uint64_t size);
+  void will_write(const PoolPlace &place, std::uint64_t size, PoolChanges::Writes writes);
+  /// Records what the copies of pools need before and after the batch. Nothing may follow in it.
+  void exchange(GpuStream &stream);
+
   bool map(Pool &pool, std::span<const MappingRequest> requests);
   /// Bytes of a pool as the CPU has them; `scratch` holds them when they are not in one piece.
   [[nodiscard]] const std::uint8_t *
@@ -136,6 +156,8 @@ private:
   std::map<Pool *, std::unique_ptr<Pool>> pools_;
   std::map<VkDeviceAddress, Pool *> by_address_;
   std::vector<Pool *> unfilled_;
+  /// Pools with a copy that the batch being recorded uses.
+  std::vector<Pool *> used_;
 };
 
 } // namespace switchport::nvn

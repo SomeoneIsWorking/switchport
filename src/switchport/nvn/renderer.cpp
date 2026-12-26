@@ -86,8 +86,8 @@ Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
                                          pass_.leave();
                                        }),
       shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_, trace_),
-      transfers_(stream_, pools_, images_), probe_(stream_, images_) {
-  if (device.shader_use() == ShaderUse::Pipelines) {
+      transfers_(stream_, pools_, images_), probe_(stream_, images_), state_(device.shader_use() != ShaderUse::Plain) {
+  if (uses_pipelines(device.shader_use())) {
     pipelines_.emplace(device, layout_);
   }
 }
@@ -125,6 +125,7 @@ void Renderer::flush(const PresentSync &present) {
   pass_.leave();
   images_.finish_batch();
   fill_pools();
+  pools_.exchange(stream_);
   stream_.submit(present);
   state_.forget();
   bindings_.forget();
@@ -356,7 +357,7 @@ bool Renderer::bind_shaders(const std::array<Bindings::Set, kStages> &sets, std:
     changed = changed || shaders.at(stage) != bound_shaders_.at(stage);
   }
   if (pipelines_) {
-    VkPipeline pipeline = pipelines_->graphics(shaders, pass_.shape(), primitive);
+    VkPipeline pipeline = pipelines_->graphics(shaders, pass_.shape(), primitive, state_.fixed(pass_.shape()));
     if (pipeline == VK_NULL_HANDLE) {
       return false;
     }
@@ -456,6 +457,7 @@ void Renderer::bind_vertex_buffers() {
     const NVNbufferRange &range = bindings_.vertex_buffers().at(i);
     const auto place = range.address == 0 ? std::nullopt : pools_.find(range.address);
     if (place && range.size > 0) {
+      pools_.will_read(*place, range.size);
       buffers.at(i) = place->pool->buffer();
       offsets.at(i) = place->offset;
       sizes.at(i) = std::min(range.size, place->left());
@@ -466,12 +468,14 @@ void Renderer::bind_vertex_buffers() {
   vkCmdBindVertexBuffers2(stream_.commands(), 0, kVertexStreams, buffers.data(), offsets.data(), sizes.data(), nullptr);
 }
 
-bool Renderer::bind_indices(std::uint64_t address, std::uint32_t type) {
+bool Renderer::bind_indices(std::uint64_t address, std::uint32_t type, std::uint32_t count) {
   const auto place = pools_.find(address);
   if (!place) {
     lucent::error("nvn", "an index buffer at {:#x} is outside of all memory pools", address);
     return false;
   }
+  // What an indirect draw reads is known to the graphics card alone.
+  pools_.will_read(*place, count == kUnknownCount ? place->left() : std::uint64_t{count} << std::min(type, 2U));
   const VkIndexType types[] = {VK_INDEX_TYPE_UINT8_EXT, VK_INDEX_TYPE_UINT16, VK_INDEX_TYPE_UINT32};
   vkCmdBindIndexBuffer(stream_.commands(), place->pool->buffer(), place->offset, types[std::min(type, 2U)]);
   return true;
@@ -531,7 +535,7 @@ void Renderer::draw(const Draw &command) {
     draw_quads(command);
   } else if (command.index_type == Draw::kNoIndices) {
     vkCmdDraw(stream_.commands(), command.count, command.instances, command.first, command.base_instance);
-  } else if (bind_indices(command.indices, command.index_type)) {
+  } else if (bind_indices(command.indices, command.index_type, command.count)) {
     vkCmdDrawIndexed(
         stream_.commands(), command.count, command.instances, 0, command.base_vertex, command.base_instance);
   }
@@ -550,7 +554,14 @@ void Renderer::draw(const DrawIndirect &command) {
   }
   const VkCommandBuffer commands = stream_.commands();
   const VkBuffer buffer = arguments->pool->buffer();
-  if (command.index_type == Draw::kNoIndices) {
+  const bool indexed = command.index_type != Draw::kNoIndices;
+  const std::uint32_t stride =
+      distance(command.stride, indexed ? sizeof(VkDrawIndexedIndirectCommand) : sizeof(VkDrawIndirectCommand));
+  pools_.will_read(*arguments, std::uint64_t{stride} * (count ? command.max_draws : 1));
+  if (count) {
+    pools_.will_read(*count, sizeof(std::uint32_t));
+  }
+  if (!indexed) {
     if (count) {
       vkCmdDrawIndirectCount(commands,
                              buffer,
@@ -558,11 +569,11 @@ void Renderer::draw(const DrawIndirect &command) {
                              count->pool->buffer(),
                              count->offset,
                              command.max_draws,
-                             distance(command.stride, sizeof(VkDrawIndirectCommand)));
+                             stride);
     } else {
       vkCmdDrawIndirect(commands, buffer, arguments->offset, 1, 0);
     }
-  } else if (bind_indices(command.indices, command.index_type)) {
+  } else if (bind_indices(command.indices, command.index_type, kUnknownCount)) {
     if (count) {
       vkCmdDrawIndexedIndirectCount(commands,
                                     buffer,
@@ -570,7 +581,7 @@ void Renderer::draw(const DrawIndirect &command) {
                                     count->pool->buffer(),
                                     count->offset,
                                     command.max_draws,
-                                    distance(command.stride, sizeof(VkDrawIndexedIndirectCommand)));
+                                    stride);
     } else {
       vkCmdDrawIndexedIndirect(commands, buffer, arguments->offset, 1, 0);
     }
@@ -634,6 +645,7 @@ void Renderer::dispatch(const Dispatch &command) {
   }
   stream_.mark(commands, "a dispatch", {code->hash});
   if (arguments) {
+    pools_.will_read(*arguments, sizeof(VkDispatchIndirectCommand));
     vkCmdDispatchIndirect(commands, arguments->pool->buffer(), arguments->offset);
   } else {
     vkCmdDispatch(commands, command.groups[0], command.groups[1], command.groups[2]);
@@ -644,16 +656,18 @@ void Renderer::dispatch(const Dispatch &command) {
 
 void Renderer::report(const ReportCounter &command) {
   std::uint8_t *target = pools_.host(command.address, sizeof(NVNcounterData));
-  if (target == nullptr) {
+  const auto place = pools_.find(command.address);
+  if (target == nullptr || !place) {
     return;
   }
   stream_.note_work();
-  stream_.on_finished([target] {
+  stream_.on_finished([target, place = *place] {
     const auto now = std::chrono::steady_clock::now().time_since_epoch();
     const NVNcounterData data{
         .counter = 0,
         .timestamp = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count())};
     std::memcpy(target, &data, sizeof(data));
+    place.pool->note_write(place.offset, sizeof(data));
   });
 }
 

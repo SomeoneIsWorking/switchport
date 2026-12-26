@@ -67,10 +67,17 @@ public:
     std::uint64_t passes_cut_by_updates = 0;
     std::uint64_t shader_translations = 0;
     std::uint64_t skipped_draws = 0;
+    std::uint64_t pipelines = 0;
+    /// Spent making them, on the renderer's thread.
+    std::uint64_t pipeline_ticks = 0;
   };
   [[nodiscard]] Counts counts() const {
     Counts counts = counts_;
     counts.shader_translations = shaders_.translations();
+    if (pipelines_) {
+      counts.pipelines = pipelines_->count();
+      counts.pipeline_ticks = pipelines_->ticks();
+    }
     return counts;
   }
 
@@ -96,7 +103,8 @@ private:
   void
   bind_sets(VkPipelineBindPoint point, std::span<const std::uint32_t> numbers, std::span<const std::uint64_t> sets);
   void bind_vertex_buffers();
-  bool bind_indices(std::uint64_t address, std::uint32_t type);
+  static constexpr std::uint32_t kUnknownCount = ~0U;
+  bool bind_indices(std::uint64_t address, std::uint32_t type, std::uint32_t count);
   bool draw_quads(const Draw &command);
   void update_support(bool compute);
   void fill_pools();

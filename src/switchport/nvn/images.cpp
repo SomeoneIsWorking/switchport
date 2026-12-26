@@ -770,8 +770,8 @@ void ImageStore::write_back(TextureInfo &texture, Image &image) {
       rows.data += slice * extent.depth;
     }
     image.content = memory::content_hash(memory, texture.layout.size()) | 1U;
-    if (texture.pool.load() != nullptr && texture.pool.load()->flushes) {
-      texture.pool.load()->flushes->note(texture.offset, texture.layout.size());
+    if (Pool *back = texture.pool; back != nullptr) {
+      back->note_write(texture.offset, texture.layout.size());
     }
   });
 }

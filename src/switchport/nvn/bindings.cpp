@@ -207,8 +207,13 @@ const SamplerInfo *Bindings::sampler(std::uint64_t handle) const {
   return sampler_pool_ == nullptr ? nullptr : sampler_pool_[handle >> kSamplerShift & 0xFFF].sampler;
 }
 
-BufferPlace Bindings::place(VkDeviceAddress address, std::uint64_t size) const {
+BufferPlace Bindings::place(VkDeviceAddress address, std::uint64_t size, bool is_written) const {
   const auto place = pools_.find(address);
+  if (place && is_written) {
+    pools_.will_write(*place, size, PoolChanges::Writes::Somewhere);
+  } else if (place) {
+    pools_.will_read(*place, size);
+  }
   return place ? BufferPlace{.buffer = place->pool->buffer(),
                              .offset = place->offset,
                              .address = address,
@@ -360,7 +365,7 @@ void Bindings::describe_uniform(const Stage &stage,
                 range.size,
                 words(pools_, range, 512));
   }
-  sets_->buffer(resource.binding, place(range.address, std::min(range.size, kLargestUniform)));
+  sets_->buffer(resource.binding, place(range.address, std::min(range.size, kLargestUniform), false));
 }
 
 void Bindings::trace_constants(const ShaderCode &code) {
@@ -407,7 +412,7 @@ void Bindings::describe_storage(const Stage &stage, const ShaderResource &resour
       range.size = device_.limits().maxStorageBufferRange;
     }
   }
-  BufferPlace held = place(range.address, range.size);
+  BufferPlace held = place(range.address, range.size, resource.is_written);
   trace_buffer(resource.is_written ? "storage, written," : "storage", resource, held.address, held.size);
   // The shader adds what this takes off the address.
   if (held.size != 0) {
@@ -463,7 +468,8 @@ void Bindings::describe_texels(const ShaderResource &resource, const TextureDesc
   const TextureInfo &what = *texture.texture;
   Pool *pool = what.pool;
   const BufferPlace held =
-      pool == nullptr ? BufferPlace{} : place(pools_.address(*pool) + what.offset, what.layout.size());
+      pool == nullptr ? BufferPlace{}
+                      : place(pools_.address(*pool) + what.offset, what.layout.size(), resource.is_written);
   if (trace_.on()) {
     trace_buffer(std::format("texels, format {:#x},", static_cast<std::uint32_t>(format_of(texture))),
                  resource,

@@ -169,12 +169,15 @@ std::string Driver::describe() const {
                                  parts_->fences.last());
   if (answer.wait_for(std::chrono::seconds(1)) == std::future_status::ready) {
     const Renderer::Counts count = answer.get();
-    text += std::format("draws {} (skipped {})\ndispatches {}\npasses cut by updates {}\nshader translations {}\n",
+    text += std::format("draws {} (skipped {})\ndispatches {}\npasses cut by updates {}\nshader translations {}\n"
+                        "pipelines {}, made in {:.1f} ms\n",
                         count.draws,
                         count.skipped_draws,
                         count.dispatches,
                         count.passes_cut_by_updates,
-                        count.shader_translations);
+                        count.shader_translations,
+                        count.pipelines,
+                        static_cast<double>(count.pipeline_ticks) * 1000 / cpu::kTicksPerSecond);
   } else {
     text += "the renderer is busy\n";
   }
