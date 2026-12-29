@@ -26,6 +26,9 @@ public:
   /// The first controller has the console's own letters on its buttons.
   [[nodiscard]] bool has_console_letters() const;
 
+  /// The player's last input came from the keyboard, or there is no controller.
+  [[nodiscard]] bool keyboard_used_last() const;
+
   /// On the main thread, after the window handled its events.
   void update();
 
@@ -48,6 +51,7 @@ private:
   std::vector<Pad> pads_;
   ControllerStates states_{};
   bool bottom_is_a_ = false;
+  bool keyboard_used_last_ = false;
 };
 
 } // namespace switchport::input

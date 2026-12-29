@@ -1,10 +1,13 @@
 #include "switchport/input/controllers.h"
 
+#include "switchport/input/keyboard.h"
+
 #include <SDL3/SDL.h>
 
 #include <lucent/log.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <span>
 
 namespace switchport::input {
@@ -36,31 +39,6 @@ constexpr std::array kButtons = {
     ButtonMapping{SDL_GAMEPAD_BUTTON_DPAD_DOWN, kDown},
 };
 
-struct KeyMapping {
-  SDL_Scancode from;
-  Button to;
-};
-constexpr std::array kKeys = {
-    KeyMapping{SDL_SCANCODE_RETURN, kA},
-    KeyMapping{SDL_SCANCODE_SPACE, kA},
-    KeyMapping{SDL_SCANCODE_BACKSPACE, kB},
-    KeyMapping{SDL_SCANCODE_ESCAPE, kB},
-    KeyMapping{SDL_SCANCODE_F, kX},
-    KeyMapping{SDL_SCANCODE_R, kY},
-    KeyMapping{SDL_SCANCODE_Q, kL},
-    KeyMapping{SDL_SCANCODE_E, kR},
-    KeyMapping{SDL_SCANCODE_LSHIFT, kZL},
-    KeyMapping{SDL_SCANCODE_LCTRL, kZR},
-    KeyMapping{SDL_SCANCODE_C, kStickL},
-    KeyMapping{SDL_SCANCODE_V, kStickR},
-    KeyMapping{SDL_SCANCODE_TAB, kPlus},
-    KeyMapping{SDL_SCANCODE_M, kMinus},
-    KeyMapping{SDL_SCANCODE_LEFT, kLeft},
-    KeyMapping{SDL_SCANCODE_UP, kUp},
-    KeyMapping{SDL_SCANCODE_RIGHT, kRight},
-    KeyMapping{SDL_SCANCODE_DOWN, kDown},
-};
-
 Stick read_stick(SDL_Gamepad *gamepad, SDL_GamepadAxis x, SDL_GamepadAxis y) {
   // SDL counts downwards.
   return {.x = std::max<std::int32_t>(SDL_GetGamepadAxis(gamepad, x), -kStickRange),
@@ -84,14 +62,7 @@ ControllerState read_gamepad(SDL_Gamepad *gamepad, bool bottom_is_a) {
   return state;
 }
 
-struct StickKeys {
-  SDL_Scancode left;
-  SDL_Scancode right;
-  SDL_Scancode up;
-  SDL_Scancode down;
-};
-
-void press_stick(Stick &stick, std::span<const bool> keys, const StickKeys &with) {
+void press_stick(Stick &stick, std::span<const bool> keys, const DirectionKeys &with) {
   const int x = int{keys[with.right]} - int{keys[with.left]};
   const int y = int{keys[with.up]} - int{keys[with.down]};
   if (x == 0 && y == 0) {
@@ -112,12 +83,16 @@ void add_keyboard(ControllerState &state) {
   for (const KeyMapping &mapping : kKeys) {
     state.buttons |= keys[mapping.from] ? mapping.to : 0U;
   }
-  press_stick(state.left,
-              keys,
-              {.left = SDL_SCANCODE_A, .right = SDL_SCANCODE_D, .up = SDL_SCANCODE_W, .down = SDL_SCANCODE_S});
-  press_stick(state.right,
-              keys,
-              {.left = SDL_SCANCODE_J, .right = SDL_SCANCODE_L, .up = SDL_SCANCODE_I, .down = SDL_SCANCODE_K});
+  press_stick(state.left, keys, kLeftStickKeys);
+  press_stick(state.right, keys, kRightStickKeys);
+}
+
+/// More than a stick at rest gives.
+constexpr std::int32_t kStickMoved = kStickRange / 3;
+
+bool is_used(const ControllerState &state) {
+  return state.buttons != 0 || std::abs(state.left.x) > kStickMoved || std::abs(state.left.y) > kStickMoved ||
+         std::abs(state.right.x) > kStickMoved || std::abs(state.right.y) > kStickMoved;
 }
 
 Uint16 strength(float amplitude) {
@@ -181,6 +156,11 @@ bool Controllers::has_console_letters() const {
   }
 }
 
+bool Controllers::keyboard_used_last() const {
+  const std::lock_guard lock(mutex_);
+  return keyboard_used_last_;
+}
+
 void Controllers::update() {
   const std::lock_guard lock(mutex_);
   // The window's events do this too, but a run by tools may have no window.
@@ -189,6 +169,14 @@ void Controllers::update() {
   states_ = {};
   for (std::size_t player = 0; player < pads_.size(); ++player) {
     states_.at(player) = read_gamepad(pads_.at(player).gamepad.get(), bottom_is_a_);
+  }
+  if (std::ranges::any_of(states_, is_used)) {
+    keyboard_used_last_ = false;
+  }
+  ControllerState typed;
+  add_keyboard(typed);
+  if (is_used(typed) || pads_.empty()) {
+    keyboard_used_last_ = true;
   }
   states_[0].connected = true;
   add_keyboard(states_[0]);
