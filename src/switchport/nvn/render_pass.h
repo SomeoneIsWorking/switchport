@@ -31,6 +31,10 @@ public:
   [[nodiscard]] const TextureUse &depth() const {
     return targets_.depth;
   }
+  /// The first color target, or null.
+  [[nodiscard]] const TextureInfo *color() const {
+    return targets_.color_count == 0 ? nullptr : targets_.color[0].texture;
+  }
   [[nodiscard]] VkExtent2D extent() const {
     return extent_;
   }

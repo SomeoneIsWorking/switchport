@@ -5,6 +5,7 @@
 #include "switchport/nvn/frame.h"
 #include "switchport/nvn/redrawn_pictures.h"
 #include "switchport/nvn/shader_use.h"
+#include "switchport/nvn/upscaling.h"
 
 #include <chrono>
 #include <cstdint>
@@ -50,6 +51,8 @@ public:
 
   /// Pictures of the program the port draws on.
   [[nodiscard]] RedrawnPictures &redrawn();
+  /// Whether and where the scene is enlarged with FSR 1.
+  [[nodiscard]] Upscaling &upscaling();
   /// The graphics card was lost or the renderer failed, so nothing is drawn any more.
   [[nodiscard]] bool stopped() const;
   /// Loses the graphics card, for a maintainer to see what the port makes of it.

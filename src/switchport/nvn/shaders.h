@@ -195,6 +195,8 @@ public:
   /// A translation nobody else has: `destroy` takes it back.
   [[nodiscard]] std::unique_ptr<ShaderVariant>
   translate(const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const;
+  /// A compute shader of the port's own, with the bindings of the translated ones.
+  [[nodiscard]] std::unique_ptr<ShaderVariant> make_compute(std::span<const std::uint32_t> words) const;
   void destroy(const ShaderVariant &variant) const;
   [[nodiscard]] std::uint64_t translations() const {
     return translations_;

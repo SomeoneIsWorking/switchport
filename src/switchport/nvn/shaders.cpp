@@ -457,6 +457,14 @@ void ShaderStore::write(const ShaderCode &code, std::span<const std::uint32_t> w
       .write(reinterpret_cast<const char *>(words.data()), static_cast<std::streamsize>(words.size_bytes()));
 }
 
+std::unique_ptr<ShaderVariant> ShaderStore::make_compute(std::span<const std::uint32_t> words) const {
+  ShaderCode code;
+  code.stage = NVN_SHADER_STAGE_COMPUTE;
+  auto variant = std::make_unique<ShaderVariant>();
+  create(*variant, code, words);
+  return variant;
+}
+
 void ShaderStore::destroy(const ShaderVariant &variant) const {
   if (uses_pipelines(device_.shader_use())) {
     vkDestroyShaderModule(device_.handle(), variant.module, nullptr);

@@ -109,6 +109,10 @@ RedrawnPictures &Driver::redrawn() {
   return parts_->renderer.images().redrawn();
 }
 
+Upscaling &Driver::upscaling() {
+  return parts_->renderer.upscaling();
+}
+
 std::optional<Frame> Driver::capture(std::chrono::milliseconds timeout) {
   return parts_->presenter.capture(timeout);
 }

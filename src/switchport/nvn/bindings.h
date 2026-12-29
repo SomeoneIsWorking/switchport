@@ -8,6 +8,7 @@
 #include "switchport/nvn/shaders.h"
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <string_view>
 #include <unordered_map>
@@ -58,6 +59,16 @@ public:
   [[nodiscard]] const DescriptorSets &sets() const {
     return *sets_;
   }
+  /// The last binding a shader of the port's own may have: its first texture.
+  static constexpr std::uint32_t kLastOwnBinding = 75;
+  /// A stage's set for one of the port's own shaders.
+  std::uint64_t write_set(const std::function<void(DescriptorSets &sets)> &describe);
+  /// The textures a stage has, by slot.
+  [[nodiscard]] const std::array<std::uint64_t, 32> &textures(NVNshaderStage stage) const {
+    return stages_.at(stage).textures;
+  }
+  /// Shaders read `texture` where the program bound `handle`, until it is null again.
+  void stand_in(std::uint64_t handle, const PreparedTexture *texture);
   /// A set with a uniform buffer alone, for the translator's support buffer.
   std::uint64_t write_support_set(const BufferPlace &buffer);
 
@@ -126,6 +137,10 @@ private:
   const SamplerDescriptor *sampler_pool_ = nullptr;
   std::uint64_t seen_generation_ = 0;
   std::unordered_map<std::uint64_t, CachedDescriptor, HandleHash> cache_;
+  /// Of a set for a shader of the port's own, up to its texture.
+  std::uint32_t own_set_bytes_;
+  std::uint64_t replaced_handle_ = 0;
+  const PreparedTexture *stand_in_ = nullptr;
 };
 
 } // namespace switchport::nvn

@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// FSR 1, first pass: the picture at the size of the output.
+
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 1, binding = 1, std140) uniform Constants {
+  uvec4 con0;
+  uvec4 con1;
+  uvec4 con2;
+  uvec4 con3;
+};
+layout(set = 1, binding = 75) uniform sampler2D picture;
+layout(set = 1, binding = 35, rgba8) uniform writeonly image2D result;
+
+#define A_GPU 1
+#define A_GLSL 1
+#include "ffx_a.h"
+#define FSR_EASU_F 1
+AF4 FsrEasuRF(AF2 p) { return textureGather(picture, p, 0); }
+AF4 FsrEasuGF(AF2 p) { return textureGather(picture, p, 1); }
+AF4 FsrEasuBF(AF2 p) { return textureGather(picture, p, 2); }
+#include "ffx_fsr1.h"
+
+void main() {
+  AF3 color;
+  FsrEasuF(color, gl_GlobalInvocationID.xy, con0, con1, con2, con3);
+  imageStore(result, ivec2(gl_GlobalInvocationID.xy), vec4(color, 1));
+}

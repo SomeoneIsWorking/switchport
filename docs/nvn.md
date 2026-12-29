@@ -77,6 +77,12 @@ pipelines (Sparks of Hope 326 in a world, 363 in a battle, the same compile time
 renderer's thread. A third of that thread's cycles compare 14 to 25 MB of memory a picture; helper threads and hashes in place of the comparison did not make it shorter.
 The pictures came as evenly. So `Plain` is a choice and not the default on NVIDIA's cards; it has not been tried on one.
 
+## Enlarging the scene
+
+`Upscaling` (`nvn/upscaling.h`, from `Driver::upscaling`) has FSR 1 enlarge a program's scene. The product gives it `find_scene`, which knows by sizes alone the draw of three vertices that
+stretches the scene into the final picture. In front of that draw `Renderer::enlarge_scene` ends the pass, `Upscaler` computes the edge-aware enlargement and the sharpening into its own
+image of the target's size, and the draw reads that image in the scene's place. So whatever else the draw does stays the program's. The way is the same for every `ShaderUse`.
+
 ## Looking inside
 
 - `Driver::trace_frame` returns one frame as text: targets, draws with shaders, state, first vertex and uniform words,

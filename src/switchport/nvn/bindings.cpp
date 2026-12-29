@@ -129,8 +129,8 @@ Bindings::Bindings(const GpuDevice &device,
                    ShaderStore &shaders,
                    FrameTrace &trace)
     : device_(device), stream_(stream), pools_(pools), images_(images), shaders_(shaders), trace_(trace),
-      sets_(make_descriptor_sets(device, layout, stream)), samplers_(device),
-      no_sampler_(samplers_.intern({})->handle) {
+      sets_(make_descriptor_sets(device, layout, stream)), samplers_(device), no_sampler_(samplers_.intern({})->handle),
+      own_set_bytes_(layout.offset(kLastOwnBinding) + layout.descriptor_bytes(kLastOwnBinding)) {
   nothing_.sampler = no_sampler_;
   sets_->prepare(nothing_);
 }
@@ -229,6 +229,20 @@ void Bindings::begin_set(DescriptorSets::Kind kind, std::uint32_t bytes) {
     for (Stage &stage : stages_) {
       stage.dirty = true;
     }
+  }
+}
+
+std::uint64_t Bindings::write_set(const std::function<void(DescriptorSets &sets)> &describe) {
+  begin_set(DescriptorSets::Kind::Stage, own_set_bytes_);
+  describe(*sets_);
+  return sets_->end();
+}
+
+void Bindings::stand_in(std::uint64_t handle, const PreparedTexture *texture) {
+  replaced_handle_ = handle;
+  stand_in_ = texture;
+  for (Stage &stage : stages_) {
+    stage.dirty = true;
   }
 }
 
@@ -481,6 +495,10 @@ void Bindings::describe_texels(const ShaderResource &resource, const TextureDesc
 
 void Bindings::describe_texture(const Stage &stage, const ShaderResource &resource) {
   const std::uint64_t handle = handle_of(stage, resource);
+  if (stand_in_ != nullptr && handle == replaced_handle_) {
+    sets_->texture(resource.binding, *stand_in_);
+    return;
+  }
   const TextureDescriptor *texture = this->texture(handle);
   const bool is_buffer = DescriptorLayout::type(resource.binding) == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
   if (texture == nullptr || is_buffer != (texture->texture->shape.target == NVN_TEXTURE_TARGET_BUFFER)) {

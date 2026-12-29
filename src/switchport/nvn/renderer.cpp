@@ -42,6 +42,10 @@ std::uint32_t distance(std::uint32_t stride, std::size_t packed) {
   return stride == 0 ? static_cast<std::uint32_t>(packed) : stride;
 }
 
+TextureSize size_of(const TextureShape &shape) {
+  return {.width = shape.width, .height = shape.height, .depth = shape.depth};
+}
+
 constexpr std::string_view name_of(Op transfer) {
   switch (transfer) {
   case Op::CopyBuffer:
@@ -144,6 +148,7 @@ void Renderer::drain() {
 }
 
 void Renderer::next_frame() {
+  scene_enlarged_ = false;
   images_.next_frame();
   pools_.next_picture();
   trace_.next_frame();
@@ -535,6 +540,66 @@ bool Renderer::draw_quads(const Draw &command) {
   return true;
 }
 
+void Renderer::dispatch_own(const ShaderVariant &shader,
+                            const std::function<void(DescriptorSets &sets)> &describe,
+                            const std::array<std::uint32_t, 3> &groups) {
+  open_commands();
+  const std::uint64_t set = bindings_.write_set(describe);
+  const VkCommandBuffer commands = stream_.commands();
+  if (bound_descriptors_ != bindings_.sets().memory()) {
+    bindings_.sets().bind_memory(commands);
+    // The next draw binds its sets again.
+    bound_descriptors_ = 0;
+  }
+  bind_sets(VK_PIPELINE_BIND_POINT_COMPUTE, std::array{1U}, std::array{set});
+  if (pipelines_) {
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines_->compute(shader));
+  } else {
+    constexpr VkShaderStageFlagBits kCompute = VK_SHADER_STAGE_COMPUTE_BIT;
+    vkCmdBindShadersEXT(commands, 1, &kCompute, &shader.handle);
+  }
+  stream_.mark(commands, "the upscaler");
+  vkCmdDispatch(commands, groups[0], groups[1], groups[2]);
+  open_commands();
+}
+
+bool Renderer::enlarge_scene(const Draw &command) {
+  if (command.count != 3 || scene_enlarged_ || !upscaling_.on() || !pass_.color()) {
+    return false;
+  }
+  const std::array<std::uint64_t, 32> &handles = bindings_.textures(NVN_SHADER_STAGE_FRAGMENT);
+  std::array<TextureSize, 32> sizes{};
+  std::ranges::transform(handles, sizes.begin(), [this](std::uint64_t handle) {
+    const TextureDescriptor *texture = bindings_.texture(handle);
+    return texture == nullptr ? TextureSize{} : size_of(texture->texture->shape);
+  });
+  const TextureSize target = size_of(pass_.color()->shape);
+  const auto slot = upscaling_.scene(target, sizes);
+  if (!slot) {
+    return false;
+  }
+  const TextureDescriptor &scene = *bindings_.texture(handles.at(*slot));
+  images_.use(*scene.texture, ImageStore::Intent::Read);
+  const ResolvedView view = images_.view(*scene.texture, scene.view, ViewUse::Sampled);
+  Upscaler &upscaler = upscaler_ ? *upscaler_ : upscaler_.emplace(device_, stream_, shaders_);
+  open_commands();
+  const PreparedTexture *enlarged = upscaler.enlarge(
+      view.view,
+      {.width = view.extent.width, .height = view.extent.height},
+      {.width = target.width, .height = target.height},
+      bindings_.sets(),
+      [this](const ShaderVariant &shader, const auto &describe, const std::array<std::uint32_t, 3> &groups) {
+        dispatch_own(shader, describe, groups);
+      });
+  if (enlarged == nullptr) {
+    return false;
+  }
+  trace_.line("  the scene is enlarged from {}x{}", view.extent.width, view.extent.height);
+  bindings_.stand_in(handles.at(*slot), enlarged);
+  scene_enlarged_ = true;
+  return true;
+}
+
 void Renderer::draw(const Draw &command) {
   trace_.line("draw {}: {} from {}, {} instances", command.primitive, command.count, command.first, command.instances);
   if (trace_.on() && command.index_type != Draw::kNoIndices) {
@@ -548,6 +613,7 @@ void Renderer::draw(const Draw &command) {
   }
   trace_program(0, kGraphicsStages.size());
   probe_program(0, kGraphicsStages.size());
+  const bool enlarged = enlarge_scene(command);
   if (command.count == 0 || command.instances == 0 ||
       !prepare_draw(command.primitive, mesh_of(command, bindings_.vertex_buffers()[0].address))) {
     trace_.line("  skipped");
@@ -560,6 +626,9 @@ void Renderer::draw(const Draw &command) {
   } else if (bind_indices(command.indices, command.index_type, command.count)) {
     vkCmdDrawIndexed(
         stream_.commands(), command.count, command.instances, 0, command.base_vertex, command.base_instance);
+  }
+  if (enlarged) {
+    bindings_.stand_in(0, nullptr);
   }
   if (since_flush_ >= kDrawsPerBatch) {
     flush();

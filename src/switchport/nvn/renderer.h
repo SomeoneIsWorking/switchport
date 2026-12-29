@@ -8,6 +8,8 @@
 #include "switchport/nvn/render_pass.h"
 #include "switchport/nvn/texture_probe.h"
 #include "switchport/nvn/transfers.h"
+#include "switchport/nvn/upscaler.h"
+#include "switchport/nvn/upscaling.h"
 
 #include <atomic>
 #include <functional>
@@ -42,6 +44,10 @@ public:
 
   [[nodiscard]] TextureProbe &probe() {
     return probe_;
+  }
+
+  [[nodiscard]] Upscaling &upscaling() {
+    return upscaling_;
   }
 
   void set_origin(NVNwindowOriginMode origin) {
@@ -89,6 +95,12 @@ private:
   template <typename Command> void transfer(const std::uint8_t *data);
   void bind(const BindProgram &command);
   void draw(const Draw &command);
+  /// Has the draw read an enlarged scene where it is about to stretch one. Whether it does.
+  bool enlarge_scene(const Draw &command);
+  /// Between two barriers for everything.
+  void dispatch_own(const ShaderVariant &shader,
+                    const std::function<void(DescriptorSets &sets)> &describe,
+                    const std::array<std::uint32_t, 3> &groups);
   void draw(const DrawIndirect &command);
   void draw_texture(const DrawTexture &command);
   void dispatch(const Dispatch &command);
@@ -125,6 +137,11 @@ private:
   Bindings bindings_;
   Transfers transfers_;
   TextureProbe probe_;
+  Upscaling upscaling_;
+  /// Once it was needed.
+  std::optional<Upscaler> upscaler_;
+  /// A picture shows one scene.
+  bool scene_enlarged_ = false;
   DrawState state_;
   CoarseDepth coarse_depth_;
   std::atomic<NVNwindowOriginMode> origin_ = NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
