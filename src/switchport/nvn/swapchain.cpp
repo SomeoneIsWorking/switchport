@@ -12,6 +12,8 @@ namespace {
 
 constexpr VkImageSubresourceRange kWholePicture{
     .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .baseMipLevel = 0, .levelCount = 1, .baseArrayLayer = 0, .layerCount = 1};
+/// A picture this little narrower than the window is shown as it is: widening it would only blur it.
+constexpr double kUnscaledPixels = 4;
 constexpr VkImageSubresourceLayers kFirstLevel{
     .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .mipLevel = 0, .baseArrayLayer = 0, .layerCount = 1};
 
@@ -218,8 +220,11 @@ void Swapchain::copy(VkCommandBuffer commands, const Image &picture, bool upper_
                  .to = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                  .written = VK_ACCESS_2_NONE,
                  .wanted = VK_ACCESS_2_TRANSFER_WRITE_BIT});
-  const double scale = std::min(static_cast<double>(size_.width) / picture.extent.width,
-                                static_cast<double>(size_.height) / picture.extent.height);
+  double scale = std::min(static_cast<double>(size_.width) / picture.extent.width,
+                          static_cast<double>(size_.height) / picture.extent.height);
+  if (scale > 1 && picture.extent.width * (scale - 1) <= kUnscaledPixels) {
+    scale = 1;
+  }
   const auto width = std::min(static_cast<std::uint32_t>(picture.extent.width * scale + 0.5), size_.width);
   const auto height = std::min(static_cast<std::uint32_t>(picture.extent.height * scale + 0.5), size_.height);
   if (width != size_.width || height != size_.height) {

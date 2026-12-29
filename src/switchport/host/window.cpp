@@ -9,6 +9,7 @@
 #include <lucent/log.h>
 
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -99,6 +100,18 @@ public:
       SDL_SetWindowFullscreen(window_, fullscreen);
     }
   }
+  void resize(int width, int height) {
+    wanted_ = Size{.width = static_cast<std::uint32_t>(width), .height = static_cast<std::uint32_t>(height)};
+  }
+  void take_wanted_size() {
+    const Size wanted = wanted_.exchange(Size{});
+    if (wanted.width != 0) {
+      const float pixels = SDL_GetWindowPixelDensity(window_);
+      SDL_SetWindowSize(window_,
+                        static_cast<int>(std::lround(static_cast<float>(wanted.width) / pixels)),
+                        static_cast<int>(std::lround(static_cast<float>(wanted.height) / pixels)));
+    }
+  }
 
 private:
   void measure() {
@@ -112,6 +125,8 @@ private:
   bool fullscreen_;
   SDL_Window *window_ = nullptr;
   std::atomic<Size> size_{};
+  /// Nothing when no size is asked for.
+  std::atomic<Size> wanted_{};
 };
 
 bool Window::available() {
@@ -129,6 +144,10 @@ const PictureSurface &Window::surface() const {
   return *surface_;
 }
 
+PixelSize Window::size() const {
+  return surface_->size();
+}
+
 bool Window::fullscreen() const {
   return surface_->fullscreen();
 }
@@ -137,8 +156,13 @@ void Window::set_fullscreen(bool fullscreen) {
   surface_->set_fullscreen(fullscreen);
 }
 
+void Window::resize(int width, int height) {
+  surface_->resize(width, height);
+}
+
 bool Window::update() {
   bool open = true;
+  surface_->take_wanted_size();
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
     if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {

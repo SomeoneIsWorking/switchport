@@ -1,8 +1,9 @@
 #pragma once
 
+#include "switchport/host/pixel_size.h"
+
 #include <volk.h>
 
-#include <cstdint>
 #include <span>
 
 namespace switchport::host {
@@ -10,10 +11,7 @@ namespace switchport::host {
 /// The place on the host where presented pictures appear.
 class PictureSurface {
 public:
-  struct Size {
-    std::uint32_t width = 0;
-    std::uint32_t height = 0;
-  };
+  using Size = PixelSize;
 
   PictureSurface() = default;
   virtual ~PictureSurface() = default;

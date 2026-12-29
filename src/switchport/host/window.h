@@ -1,5 +1,7 @@
 #pragma once
 
+#include "switchport/host/pixel_size.h"
+
 #include <memory>
 #include <string>
 #include <string_view>
@@ -18,7 +20,7 @@ struct WindowOptions {
   bool hidden = false;
 };
 
-/// The game's window. Everything but the surface's size belongs to the main thread.
+/// The game's window. Everything but `size` and `resize` belongs to the main thread.
 class Window {
 public:
   /// False when the host has no display to open a window on.
@@ -33,9 +35,13 @@ public:
   /// Handles what happened since the last call; false once the player closed the window.
   [[nodiscard]] bool update();
   [[nodiscard]] const PictureSurface &surface() const;
+  /// Any thread.
+  [[nodiscard]] PixelSize size() const;
   /// Full screen or a window, as last asked for here or with F11 or Alt+Enter.
   [[nodiscard]] bool fullscreen() const;
   void set_fullscreen(bool fullscreen);
+  /// Gives the window another size, in pixels, at one of the next updates. Any thread.
+  void resize(int width, int height);
 
 private:
   class Surface;
