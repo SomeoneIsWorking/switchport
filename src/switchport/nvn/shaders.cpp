@@ -82,6 +82,29 @@ enum HostFeature : std::uint32_t {
 
 constexpr std::int32_t kLocalMemory = 0x1000;
 
+/// Looks for a discard or an own depth in SPIR-V.
+bool changes_coverage(std::span<const std::uint32_t> words) {
+  constexpr std::size_t kHeaderWords = 5;
+  constexpr std::uint32_t kExecutionMode = 16;
+  constexpr std::uint32_t kDepthReplacing = 12;
+  constexpr std::uint32_t kKill = 252;
+  constexpr std::uint32_t kTerminateInvocation = 4416;
+  constexpr std::uint32_t kDemoteToHelperInvocation = 5380;
+  for (std::size_t at = kHeaderWords; at < words.size();) {
+    const std::uint32_t length = words[at] >> 16;
+    const std::uint32_t operation = words[at] & 0xFFFF;
+    if (length == 0) {
+      break;
+    }
+    if (operation == kKill || operation == kTerminateInvocation || operation == kDemoteToHelperInvocation ||
+        (operation == kExecutionMode && length > 2 && at + 2 < words.size() && words[at + 2] == kDepthReplacing)) {
+      return true;
+    }
+    at += length;
+  }
+  return false;
+}
+
 VkShaderStageFlags stages_after(NVNshaderStage stage) {
   switch (stage) {
   case NVN_SHADER_STAGE_VERTEX:
@@ -410,6 +433,7 @@ ShaderStore::translate(const ShaderCode &code, const ShaderState &state, const B
     variant->resources.push_back(resource);
   }
   variant->output_map = static_cast<std::uint32_t>(result->fragment_output_map);
+  variant->changes_coverage = changes_coverage({result->code, static_cast<std::size_t>(result->code_words)});
   write(code, {result->code, static_cast<std::size_t>(result->code_words)});
   create(*variant, code, {result->code, static_cast<std::size_t>(result->code_words)});
   lucent::debug("first",

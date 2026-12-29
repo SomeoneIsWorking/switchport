@@ -1,11 +1,13 @@
 #pragma once
 
+#include "switchport/nvn/coarse_depth.h"
 #include "switchport/nvn/commands.h"
 #include "switchport/nvn/gpu_device.h"
 #include "switchport/nvn/shaders.h"
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <type_traits>
 
@@ -24,8 +26,12 @@ struct TargetShape {
   VkFormat stencil_format = VK_FORMAT_UNDEFINED;
 };
 
-/// The state that a driver without VK_EXT_extended_dynamic_state3 has to be given in a pipeline.
+/// The state that pipelines hold.
 struct FixedState {
+  /// With every way that has pipelines: AMD's and Intel's drivers on Windows cannot set these while drawing.
+  VkLogicOp logic_op = VK_LOGIC_OP_COPY;
+  std::uint32_t patch_size = 1;
+  /// Only for `ShaderUse::Plain`, whose drivers may lack VK_EXT_extended_dynamic_state3.
   VkBool32 near_is_minus_w = VK_FALSE;
   VkPolygonMode polygon_mode = VK_POLYGON_MODE_FILL;
   VkBool32 depth_clamp = VK_FALSE;
@@ -43,8 +49,8 @@ static_assert(std::has_unique_object_representations_v<FixedState>, "it is compa
 /// NVN's fixed-function state: it lasts from command buffer to command buffer, and `apply` gives Vulkan what changed.
 class DrawState {
 public:
-  /// With `all_dynamic`, `apply` sets every state; without, what is in `FixedState` is left to the pipeline.
-  explicit DrawState(bool all_dynamic) : all_dynamic_(all_dynamic) {
+  /// `apply` sets every state but what a pipeline holds with this use.
+  explicit DrawState(ShaderUse use) : has_pipelines_(uses_pipelines(use)), sets_most_(use != ShaderUse::Plain) {
     // Programs draw before they ever set a scissor.
     scissors_.fill({.x = 0, .y = 0, .width = kLargestTarget, .height = kLargestTarget});
   }
@@ -60,8 +66,8 @@ public:
   }
 
   void apply(VkCommandBuffer commands, const TargetShape &targets, std::uint32_t primitive);
-  /// What the pipeline of the next draw holds; ask before `apply`. The same for every draw where all state is dynamic.
-  [[nodiscard]] const FixedState &fixed(const TargetShape &targets);
+  /// What the pipeline of the next draw holds; ask before `apply`.
+  [[nodiscard]] const FixedState &fixed(const TargetShape &targets, std::uint32_t primitive);
   [[nodiscard]] ShaderState shader_state(const TargetShape &targets, std::uint32_t primitive) const;
   [[nodiscard]] VkRect2D scissor(std::uint32_t index) const;
   [[nodiscard]] const Viewport &viewport() const {
@@ -75,6 +81,12 @@ public:
   [[nodiscard]] bool renders() const {
     return renders_;
   }
+  /// How a draw orders depths that leaves its own wherever nothing is in front; nothing for any other draw.
+  [[nodiscard]] std::optional<DepthOrder> lays_down_depth() const;
+  /// Only pixels of the same depth as the target's are drawn, and the depth stays.
+  [[nodiscard]] bool wants_equal_depth() const;
+  /// The next draws take a depth for equal that is a little behind; nothing for the program's own test.
+  void set_tolerance(std::optional<DepthOrder> order);
 
 private:
   static constexpr int kLargestTarget = 16384;
@@ -92,6 +104,7 @@ private:
   void set_value(const SetValue &command);
   void set_stencil(const SetStencil &command);
   void apply_viewports(VkCommandBuffer commands) const;
+  [[nodiscard]] bool offsets_depth() const;
   void apply_raster(VkCommandBuffer commands) const;
   void apply_depth(VkCommandBuffer commands, const TargetShape &targets) const;
   void apply_stencil_values(VkCommandBuffer commands) const;
@@ -99,7 +112,8 @@ private:
   [[nodiscard]] FixedState gather_fixed(const TargetShape &targets) const;
   void apply_vertex(VkCommandBuffer commands) const;
 
-  bool all_dynamic_;
+  bool has_pipelines_;
+  bool sets_most_;
   FixedState fixed_{};
   std::uint32_t dirty_ = kAll;
   NVNwindowOriginMode origin_ = NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
@@ -132,6 +146,7 @@ private:
   std::uint32_t patch_size_ = 1;
   std::uint32_t sample_mask_ = ~0U;
   std::uint32_t applied_primitive_ = ~0U;
+  std::optional<DepthOrder> tolerance_;
   bool depth_clamp_ = false;
   bool discard_ = false;
   bool renders_ = true;

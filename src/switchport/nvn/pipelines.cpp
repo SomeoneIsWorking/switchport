@@ -11,7 +11,7 @@ namespace switchport::nvn {
 
 namespace {
 
-/// All that `DrawState::apply` sets; the drivers that need `FixedState` in a pipeline get the first ones only.
+/// What `DrawState::apply` sets where there are pipelines; with `ShaderUse::Plain` only the first ones.
 constexpr std::array kDynamicState = {
     VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT,
     VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT,
@@ -32,16 +32,13 @@ constexpr std::array kDynamicState = {
     VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
     VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
     VK_DYNAMIC_STATE_BLEND_CONSTANTS,
-    VK_DYNAMIC_STATE_LOGIC_OP_EXT,
     VK_DYNAMIC_STATE_VERTEX_INPUT_EXT,
     VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY,
     VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE,
-    VK_DYNAMIC_STATE_PATCH_CONTROL_POINTS_EXT,
     VK_DYNAMIC_STATE_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT,
     VK_DYNAMIC_STATE_POLYGON_MODE_EXT,
     VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT,
     VK_DYNAMIC_STATE_DEPTH_CLIP_ENABLE_EXT,
-    VK_DYNAMIC_STATE_PROVOKING_VERTEX_MODE_EXT,
     VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT,
     VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT,
     VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT,
@@ -49,10 +46,8 @@ constexpr std::array kDynamicState = {
     VK_DYNAMIC_STATE_RASTERIZATION_SAMPLES_EXT,
     VK_DYNAMIC_STATE_SAMPLE_MASK_EXT,
     VK_DYNAMIC_STATE_ALPHA_TO_COVERAGE_ENABLE_EXT,
-    VK_DYNAMIC_STATE_ALPHA_TO_ONE_ENABLE_EXT,
-    VK_DYNAMIC_STATE_TESSELLATION_DOMAIN_ORIGIN_EXT,
 };
-constexpr std::size_t kFixedStates = 14;
+constexpr std::size_t kFixedStates = 11;
 
 /// A pipeline takes every topology of the class it was made for.
 VkPrimitiveTopology class_of(VkPrimitiveTopology topology) {
@@ -101,7 +96,7 @@ std::size_t Pipelines::KeyHash::operator()(const Key &key) const {
 }
 
 Pipelines::Pipelines(const GpuDevice &device, const DescriptorLayout &layout)
-    : device_(device), layout_(layout), all_dynamic_(device.shader_use() != ShaderUse::Plain) {
+    : device_(device), layout_(layout), sets_most_(device.shader_use() != ShaderUse::Plain) {
   const VkPipelineCacheCreateInfo info{.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
                                        .pNext = nullptr,
                                        .flags = 0,
@@ -160,7 +155,7 @@ VkPipeline Pipelines::create(const Key &key) {
   assembly.topology = key.topology;
   auto tessellation =
       left_open<VkPipelineTessellationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO);
-  tessellation.patchControlPoints = 1;
+  tessellation.patchControlPoints = key.state.patch_size;
   auto patches = left_open<VkPipelineTessellationDomainOriginStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_DOMAIN_ORIGIN_STATE_CREATE_INFO);
   patches.domainOrigin = VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT;
@@ -194,11 +189,12 @@ VkPipeline Pipelines::create(const Key &key) {
   blend.attachmentCount = key.color_count;
   blend.pAttachments = key.state.blend.data();
   blend.logicOpEnable = key.state.logic;
+  blend.logicOp = key.state.logic_op;
   const VkPipelineDynamicStateCreateInfo dynamic{
       .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
       .pNext = nullptr,
       .flags = 0,
-      .dynamicStateCount = static_cast<std::uint32_t>(kDynamicState.size() - (all_dynamic_ ? 0 : kFixedStates)),
+      .dynamicStateCount = static_cast<std::uint32_t>(kDynamicState.size() - (sets_most_ ? 0 : kFixedStates)),
       .pDynamicStates = kDynamicState.data()};
   const VkGraphicsPipelineCreateInfo info{.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                                           .pNext = &targets,

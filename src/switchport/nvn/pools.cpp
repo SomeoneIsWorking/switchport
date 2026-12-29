@@ -158,6 +158,11 @@ Pool *PoolStore::create(std::uint8_t *memory, std::uint64_t size, std::uint32_t 
   return result;
 }
 
+bool PoolStore::copies(const Pool &pool) const {
+  return pool.cpu_visible() &&
+         (device_.shared_pages() == SharedPages::None || (device_.has_own_memory() && pool.flushes.has_value()));
+}
+
 VkDeviceAddress PoolStore::address(Pool &pool) {
   if (const VkDeviceAddress known = pool.address.load(); known != 0) {
     return known;
@@ -166,7 +171,7 @@ VkDeviceAddress PoolStore::address(Pool &pool) {
   if (pool.address != 0) {
     return pool.address;
   }
-  if (pool.cpu_visible() && device_.shared_pages() == SharedPages::None) {
+  if (copies(pool)) {
     pool.copy = std::make_unique<PoolCopy>(device_, pool.memory, pool.size, kPoolUsage, pool.flushes.has_value());
     pool.address = pool.copy->buffer().address();
   } else if (pool.cpu_visible()) {

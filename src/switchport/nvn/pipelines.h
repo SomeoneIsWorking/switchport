@@ -59,7 +59,7 @@ private:
 
   const GpuDevice &device_;
   const DescriptorLayout &layout_;
-  bool all_dynamic_;
+  bool sets_most_;
   std::uint64_t ticks_ = 0;
   VkPipelineCache cache_ = VK_NULL_HANDLE;
   std::unordered_map<Key, VkPipeline, KeyHash> graphics_;

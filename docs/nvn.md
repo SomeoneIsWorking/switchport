@@ -18,7 +18,7 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 
 | Pool | On the host |
 |---|---|
-| The CPU may touch it | Vulkan memory placed at the guest's own address; ordinary pages with the same content return when the pool ends. A driver that cannot place memory, as on Windows, takes the guest's own pages instead. `ShaderUse::Plain` shares nothing: the pool has a copy on the card, see below |
+| The CPU may touch it | Vulkan memory placed at the guest's own address; ordinary pages with the same content return when the pool ends. A driver that cannot place memory, as on Windows, takes the guest's own pages instead. `ShaderUse::Plain` shares nothing: the pool has a copy on the card, see below. A card with memory of its own gets such a copy of every pool in the CPU's cache, whatever the use |
 | No CPU access | A buffer on the graphics card, filled from the guest memory at first use |
 | Virtual | Addresses only, with a table of what is mapped where |
 
@@ -52,9 +52,12 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 | Name | `objects` | `objects-sets` | `pipelines` | `plain` |
 | Shaders | `VkShaderEXT`, compiled in the background as soon as they are known | as Objects | modules; `Pipelines` compiles a pipeline at its first draw | as Pipelines |
 | What they read | bytes in a buffer; `DescriptorSets` hides the difference | sets from pools | sets from pools | as Pipelines |
-| Drawing state | set while drawing | set while drawing | set while drawing | `FixedState` is part of the pipeline, the rest is set while drawing |
-| The program's memory | shared | shared | shared | copied |
-| Used for | every driver but NVIDIA's | NVIDIA's when objects are asked for | NVIDIA's, see below | drivers without what the others need |
+| Drawing state | set while drawing | set while drawing | logic operation, patch size and provoking vertex are part of the pipeline, the rest is set while drawing | `FixedState` is part of the pipeline, the rest is set while drawing |
+| The program's memory | shared, or copied on a card with its own | as Objects | as Objects | copied |
+| Used for | Mesa's driver for AMD cards | NVIDIA's when objects are asked for | every other driver | drivers without what the others need |
+
+`Objects` is the default only where it has been seen to draw right. AMD's and Intel's drivers for Windows cannot set the logic operation, the patch size, the provoking
+vertex or alpha to one while drawing (vulkan.gpuinfo.org), so pipelines hold these.
 
 NVIDIA's driver (seen with 621.47) gives a vertex shader zeros from a uniform texel buffer when shader objects and descriptor buffers are used together, and
 only then. Found by GitHub user Lexyana82 on a GeForce RTX 3080, in the port and in a small program of their own; NVIDIA's forum has it for another card (thread 392275). With the pair,
@@ -115,6 +118,10 @@ The pictures came as evenly. So `Plain` is a choice and not the default on NVIDI
 - A texture without a sampler, or a slot without a texture, still gets a valid sampler in its descriptor: Vulkan lets only the texture be null.
 - Images stay in the general layout. A full barrier goes before every dispatch and transfer; the program's own barriers
   are put off to the next draw.
+- The console's 24-bit depths are 32-bit floats here, since AMD's cards have no others, and a float is finer far away. A mesh drawn for its depth and then in
+  colour "where the depth is equal", by shaders that round differently, meets itself on the console only. `CoarseDepth` remembers which meshes laid down all of their
+  depth, and such a second draw takes what is up to 256 steps of a float behind for equal (`DrawState::set_tolerance`). A mesh whose first draw leaves pixels
+  out (a discard, a stencil test) keeps the exact test, which is what cuts its holes.
 - A lower-left window origin is drawn as is and turned over when shown.
 
 ## Not there yet

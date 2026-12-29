@@ -10,6 +10,11 @@ namespace switchport::nvn {
 
 namespace {
 
+/// In steps of a float of the mesh's depth: more than two shaders' rounding, and far less than a step of 24 bits.
+inline constexpr float kToleranceUnits = 256;
+/// Corners that round to neighbouring places of the grid, which has 256 to a pixel, move the depth this much.
+inline constexpr float kToleranceSlope = 1.0F / 128;
+
 VkBlendFactor blend_factor(std::uint8_t function) {
   switch (function) {
   case NVN_BLEND_FUNC_ZERO:
@@ -348,8 +353,46 @@ void DrawState::apply_viewports(VkCommandBuffer commands) const {
   }
   vkCmdSetViewportWithCount(commands, viewport_count_, viewports.data());
   vkCmdSetScissorWithCount(commands, viewport_count_, scissors.data());
-  if (all_dynamic_) {
+  if (sets_most_) {
     vkCmdSetDepthClipNegativeOneToOneEXT(commands, flag(depth_mode_ == NVN_DEPTH_MODE_NEAR_IS_MINUS_W));
+  }
+}
+
+bool DrawState::offsets_depth() const {
+  const std::uint32_t bit = polygon_.mode == NVN_POLYGON_MODE_POINT  ? NVN_POLYGON_OFFSET_ENABLE_POINT
+                            : polygon_.mode == NVN_POLYGON_MODE_LINE ? NVN_POLYGON_OFFSET_ENABLE_LINE
+                                                                     : NVN_POLYGON_OFFSET_ENABLE_FILL;
+  return (polygon_.offset_enables & bit) != 0;
+}
+
+std::optional<DepthOrder> DrawState::lays_down_depth() const {
+  const bool everywhere = bounds_.enable == 0 && multisample_.alpha_to_coverage == 0 && !offsets_depth() &&
+                          (depth_.stencil_test == 0 || (depth_.front.function == NVN_STENCIL_FUNC_ALWAYS &&
+                                                        depth_.back.function == NVN_STENCIL_FUNC_ALWAYS));
+  if (depth_.depth_test == 0 || depth_.depth_write == 0 || !everywhere) {
+    return std::nullopt;
+  }
+  switch (depth_.depth_function) {
+  case NVN_DEPTH_FUNC_LESS:
+  case NVN_DEPTH_FUNC_LEQUAL:
+    return DepthOrder::Smaller;
+  case NVN_DEPTH_FUNC_GREATER:
+  case NVN_DEPTH_FUNC_GEQUAL:
+    return DepthOrder::Larger;
+  default:
+    return std::nullopt;
+  }
+}
+
+bool DrawState::wants_equal_depth() const {
+  return depth_.depth_test != 0 && depth_.depth_write == 0 && depth_.depth_function == NVN_DEPTH_FUNC_EQUAL &&
+         !offsets_depth();
+}
+
+void DrawState::set_tolerance(std::optional<DepthOrder> order) {
+  if (order != tolerance_) {
+    tolerance_ = order;
+    dirty_ |= kRaster | kDepth;
   }
 }
 
@@ -360,17 +403,21 @@ void DrawState::apply_raster(VkCommandBuffer commands) const {
   // With the origin below, rows count upwards while Vulkan takes them to go down.
   const bool counter_clockwise = (polygon_.front_face == NVN_FRONT_FACE_CCW) == upper_left();
   vkCmdSetFrontFace(commands, counter_clockwise ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE);
-  const std::uint32_t offset_bit = polygon_.mode == NVN_POLYGON_MODE_POINT  ? NVN_POLYGON_OFFSET_ENABLE_POINT
-                                   : polygon_.mode == NVN_POLYGON_MODE_LINE ? NVN_POLYGON_OFFSET_ENABLE_LINE
-                                                                            : NVN_POLYGON_OFFSET_ENABLE_FILL;
-  vkCmdSetDepthBiasEnable(commands, flag((polygon_.offset_enables & offset_bit) != 0));
-  vkCmdSetDepthBias(commands, offset_.units, offset_.clamp, offset_.factor);
+  vkCmdSetDepthBiasEnable(commands, flag(tolerance_.has_value() || offsets_depth()));
+  if (tolerance_) {
+    const float towards = *tolerance_ == DepthOrder::Larger ? 1.0F : -1.0F;
+    vkCmdSetDepthBias(commands, towards * kToleranceUnits, 0, towards * kToleranceSlope);
+  } else {
+    vkCmdSetDepthBias(commands, offset_.units, offset_.clamp, offset_.factor);
+  }
   vkCmdSetLineWidth(commands, line_width_);
   vkCmdSetRasterizerDiscardEnable(commands, flag(discard_));
-  if (all_dynamic_) {
+  if (sets_most_) {
     vkCmdSetPolygonModeEXT(commands, polygon_mode(polygon_.mode));
     vkCmdSetDepthClampEnableEXT(commands, flag(depth_clamp_));
     vkCmdSetDepthClipEnableEXT(commands, flag(!depth_clamp_));
+  }
+  if (!has_pipelines_) {
     vkCmdSetProvokingVertexModeEXT(commands, VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT);
   }
 }
@@ -379,7 +426,10 @@ void DrawState::apply_depth(VkCommandBuffer commands, const TargetShape &targets
   const bool test = depth_.depth_test != 0 && targets.has_depth;
   vkCmdSetDepthTestEnable(commands, flag(test));
   vkCmdSetDepthWriteEnable(commands, flag(test && depth_.depth_write != 0));
-  vkCmdSetDepthCompareOp(commands, compare_op(depth_.depth_function));
+  vkCmdSetDepthCompareOp(commands,
+                         !tolerance_                         ? compare_op(depth_.depth_function)
+                         : *tolerance_ == DepthOrder::Larger ? VK_COMPARE_OP_GREATER_OR_EQUAL
+                                                             : VK_COMPARE_OP_LESS_OR_EQUAL);
   vkCmdSetDepthBoundsTestEnable(commands, flag(bounds_.enable != 0 && targets.has_depth));
   vkCmdSetDepthBounds(commands, std::clamp(bounds_.minimum, 0.0F, 1.0F), std::clamp(bounds_.maximum, 0.0F, 1.0F));
   vkCmdSetStencilTestEnable(commands, flag(depth_.stencil_test != 0 && targets.has_stencil));
@@ -432,17 +482,18 @@ FixedState DrawState::gather_fixed(const TargetShape &targets) const {
   return state;
 }
 
-const FixedState &DrawState::fixed(const TargetShape &targets) {
-  if (!all_dynamic_ && (dirty_ & (kViewport | kRaster | kBlend)) != 0) {
+const FixedState &DrawState::fixed(const TargetShape &targets, std::uint32_t primitive) {
+  if (!sets_most_ && (dirty_ & (kViewport | kRaster | kBlend)) != 0) {
     fixed_ = gather_fixed(targets);
   }
+  fixed_.logic_op = static_cast<VkLogicOp>(color_.logic_op);
+  fixed_.patch_size = primitive == NVN_DRAW_PRIMITIVE_PATCHES ? std::max(patch_size_, 1U) : 1;
   return fixed_;
 }
 
 void DrawState::apply_blend(VkCommandBuffer commands, const TargetShape &targets) const {
   vkCmdSetBlendConstants(commands, blend_color_.data());
-  vkCmdSetLogicOpEXT(commands, static_cast<VkLogicOp>(color_.logic_op));
-  if (!all_dynamic_) {
+  if (!sets_most_) {
     return;
   }
   const FixedState state = gather_fixed(targets);
@@ -469,7 +520,10 @@ void DrawState::apply_blend(VkCommandBuffer commands, const TargetShape &targets
   vkCmdSetRasterizationSamplesEXT(commands, state.samples);
   vkCmdSetSampleMaskEXT(commands, state.samples, &state.sample_mask);
   vkCmdSetAlphaToCoverageEnableEXT(commands, state.alpha_to_coverage);
-  vkCmdSetAlphaToOneEnableEXT(commands, VK_FALSE);
+  if (!has_pipelines_) {
+    vkCmdSetLogicOpEXT(commands, static_cast<VkLogicOp>(color_.logic_op));
+    vkCmdSetAlphaToOneEnableEXT(commands, VK_FALSE);
+  }
 }
 
 void DrawState::apply_vertex(VkCommandBuffer commands) const {
@@ -512,8 +566,8 @@ void DrawState::apply(VkCommandBuffer commands, const TargetShape &targets, std:
     applied_primitive_ = primitive;
     vkCmdSetPrimitiveTopology(commands, topology(primitive));
     vkCmdSetPrimitiveRestartEnable(commands, flag(restart_.enable != 0));
-    vkCmdSetPatchControlPointsEXT(commands, std::max(patch_size_, 1U));
-    if (all_dynamic_) {
+    if (!has_pipelines_) {
+      vkCmdSetPatchControlPointsEXT(commands, std::max(patch_size_, 1U));
       vkCmdSetTessellationDomainOriginEXT(commands, VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
     }
   }

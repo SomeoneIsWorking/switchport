@@ -99,7 +99,9 @@ private:
   /// Copies a texture a maintainer wants before one of these stages runs.
   void probe_program(std::size_t first, std::size_t count);
   /// False when nothing can be drawn.
-  bool prepare_draw(std::uint32_t primitive);
+  bool prepare_draw(std::uint32_t primitive, std::uint64_t mesh);
+  /// Gives the second draw of a mesh the tolerance of the console's depth.
+  void follow_depth(std::uint64_t mesh, const ShaderVariant *fragment);
   /// False when the driver refused them.
   bool bind_shaders(const std::array<Bindings::Set, kStages> &sets, std::uint32_t primitive);
   void
@@ -124,6 +126,7 @@ private:
   Transfers transfers_;
   TextureProbe probe_;
   DrawState state_;
+  CoarseDepth coarse_depth_;
   std::atomic<NVNwindowOriginMode> origin_ = NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
   std::atomic<NVNdepthMode> depth_mode_ = NVN_DEPTH_MODE_NEAR_IS_MINUS_W;
   std::array<ShaderCode *, kStages> program_{};

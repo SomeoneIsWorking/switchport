@@ -120,6 +120,8 @@ struct ShaderVariant {
   /// Bytes of the descriptor set up to the last resource.
   std::uint32_t descriptor_bytes = 0;
   std::uint32_t output_map = 0;
+  /// A fragment shader's: it can leave a pixel out or give it another depth.
+  bool changes_coverage = false;
 };
 
 /// One stage's code as the program gave it.

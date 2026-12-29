@@ -113,7 +113,7 @@ struct MappingRequest {
 };
 
 /// All live memory pools. Pools the CPU can reach are used where they are, or copied where the graphics card cannot
-/// share them; the others get memory of the graphics card.
+/// share them or would read them slowly; the others get memory of the graphics card.
 class PoolStore {
 public:
   explicit PoolStore(const GpuDevice &device) : device_(device) {}
@@ -155,6 +155,10 @@ public:
   [[nodiscard]] std::vector<Pool *> take_unfilled();
 
 private:
+  /// Whether the card gets a copy of a pool the program can touch. A card with its own memory gets one of each pool of
+  /// which the program says what it wrote.
+  [[nodiscard]] bool copies(const Pool &pool) const;
+
   static constexpr std::uint64_t kFirstVirtualIdentity = 1ULL << 60;
 
   const GpuDevice &device_;

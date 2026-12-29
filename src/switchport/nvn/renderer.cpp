@@ -86,7 +86,7 @@ Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
                                          pass_.leave();
                                        }),
       shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_, trace_),
-      transfers_(stream_, pools_, images_), probe_(stream_, images_), state_(device.shader_use() != ShaderUse::Plain) {
+      transfers_(stream_, pools_, images_), probe_(stream_, images_), state_(device.shader_use()) {
   if (uses_pipelines(device.shader_use())) {
     pipelines_.emplace(device, layout_);
   }
@@ -147,6 +147,7 @@ void Renderer::next_frame() {
   images_.next_frame();
   pools_.next_picture();
   trace_.next_frame();
+  coarse_depth_.next_frame();
 }
 
 void Renderer::open_commands() {
@@ -185,6 +186,9 @@ void Renderer::run(const CommandHeader &header, const std::uint8_t *data) {
   case Op::ClearDepthStencil:
     trace_.line("clear depth {}", payload<ClearDepthStencil>(data).depth);
     pass_.clear(payload<ClearDepthStencil>(data), state_.scissor(0));
+    if (payload<ClearDepthStencil>(data).clear_depth != 0) {
+      coarse_depth_.cleared(pass_.depth());
+    }
     break;
   case Op::BindProgram:
     bind(payload<BindProgram>(data));
@@ -358,7 +362,8 @@ bool Renderer::bind_shaders(const std::array<Bindings::Set, kStages> &sets, std:
     changed = changed || shaders.at(stage) != bound_shaders_.at(stage);
   }
   if (pipelines_) {
-    VkPipeline pipeline = pipelines_->graphics(shaders, pass_.shape(), primitive, state_.fixed(pass_.shape()));
+    VkPipeline pipeline =
+        pipelines_->graphics(shaders, pass_.shape(), primitive, state_.fixed(pass_.shape(), primitive));
     if (pipeline == VK_NULL_HANDLE) {
       return false;
     }
@@ -386,7 +391,22 @@ bool Renderer::bind_shaders(const std::array<Bindings::Set, kStages> &sets, std:
   return true;
 }
 
-bool Renderer::prepare_draw(std::uint32_t primitive) {
+void Renderer::follow_depth(std::uint64_t mesh, const ShaderVariant *fragment) {
+  state_.set_tolerance(std::nullopt);
+  const TextureUse &depth = pass_.depth();
+  if (!CoarseDepth::applies(depth)) {
+    return;
+  }
+  if (const auto order = state_.lays_down_depth()) {
+    if (fragment == nullptr || !fragment->changes_coverage) {
+      coarse_depth_.laid_down(depth, mesh, *order);
+    }
+  } else if (state_.wants_equal_depth()) {
+    state_.set_tolerance(coarse_depth_.find(depth, mesh));
+  }
+}
+
+bool Renderer::prepare_draw(std::uint32_t primitive, std::uint64_t mesh) {
   if (!state_.renders() || program_[NVN_SHADER_STAGE_VERTEX] == nullptr) {
     return false;
   }
@@ -438,6 +458,7 @@ bool Renderer::prepare_draw(std::uint32_t primitive) {
     ++counts_.skipped_draws;
     return false;
   }
+  follow_depth(mesh, sets.at(NVN_SHADER_STAGE_FRAGMENT).variant);
   state_.apply(commands, targets, primitive);
   bind_vertex_buffers();
   const ShaderCode *fragment = program_[NVN_SHADER_STAGE_FRAGMENT];
@@ -527,7 +548,8 @@ void Renderer::draw(const Draw &command) {
   }
   trace_program(0, kGraphicsStages.size());
   probe_program(0, kGraphicsStages.size());
-  if (command.count == 0 || command.instances == 0 || !prepare_draw(command.primitive)) {
+  if (command.count == 0 || command.instances == 0 ||
+      !prepare_draw(command.primitive, mesh_of(command, bindings_.vertex_buffers()[0].address))) {
     trace_.line("  skipped");
     return;
   }
@@ -549,7 +571,8 @@ void Renderer::draw(const DrawIndirect &command) {
   const auto count = command.draw_count == 0 ? std::nullopt : pools_.find(command.draw_count);
   trace_.line("draw {} indirect", command.primitive);
   trace_program(0, kGraphicsStages.size());
-  if (!arguments || (command.draw_count != 0 && !count) || !prepare_draw(command.primitive)) {
+  if (!arguments || (command.draw_count != 0 && !count) ||
+      !prepare_draw(command.primitive, mesh_of(command, bindings_.vertex_buffers()[0].address))) {
     return;
   }
   const VkCommandBuffer commands = stream_.commands();

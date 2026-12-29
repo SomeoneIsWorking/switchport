@@ -31,8 +31,7 @@ constexpr std::array kDeviceExtensions = {
 constexpr std::array kObjectsExtensions = {VK_EXT_SHADER_OBJECT_EXTENSION_NAME};
 constexpr std::array kDescriptorBufferExtensions = {VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME};
 constexpr std::array kPipelinesExtensions = {VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME};
-constexpr std::array kPlainExtensions = {VK_EXT_EXTENDED_DYNAMIC_STATE_2_EXTENSION_NAME,
-                                         VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME};
+constexpr std::array kPlainExtensions = {VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME};
 /// `SharedPages` says for what; `ShaderUse::Plain` needs neither.
 constexpr std::array kPlacedPagesExtensions = {VK_KHR_MAP_MEMORY_2_EXTENSION_NAME,
                                                VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME};
@@ -59,7 +58,6 @@ struct FeatureChain {
   VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT divisors{};
   VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placed_maps{};
   VkPhysicalDeviceFaultFeaturesEXT fault{};
-  VkPhysicalDeviceExtendedDynamicState2FeaturesEXT dynamic2{};
   VkPhysicalDeviceExtendedDynamicState3FeaturesEXT dynamic3{};
   VkPhysicalDeviceVertexInputDynamicStateFeaturesEXT dynamic_vertices{};
 
@@ -85,7 +83,6 @@ struct FeatureChain {
     link(small_indices, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INDEX_TYPE_UINT8_FEATURES_EXT);
     link(placed_maps, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT);
     link(fault, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT);
-    link(dynamic2, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT);
     link(dynamic3, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT);
     link(dynamic_vertices, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_INPUT_DYNAMIC_STATE_FEATURES_EXT);
   }
@@ -94,25 +91,20 @@ struct FeatureChain {
 
   /// The state that `ShaderUse::Pipelines` and `Plain` leave out of their pipelines.
   [[nodiscard]] bool has_plain_state() const {
-    return dynamic2.extendedDynamicState2LogicOp != VK_FALSE &&
-           dynamic2.extendedDynamicState2PatchControlPoints != VK_FALSE &&
-           dynamic_vertices.vertexInputDynamicState != VK_FALSE;
+    return dynamic_vertices.vertexInputDynamicState != VK_FALSE;
   }
   /// The state that only `ShaderUse::Pipelines` leaves out as well: `FixedState`.
   [[nodiscard]] bool has_all_state() const {
-    const std::array needed{dynamic3.extendedDynamicState3TessellationDomainOrigin,
-                            dynamic3.extendedDynamicState3DepthClampEnable,
+    const std::array needed{dynamic3.extendedDynamicState3DepthClampEnable,
                             dynamic3.extendedDynamicState3PolygonMode,
                             dynamic3.extendedDynamicState3RasterizationSamples,
                             dynamic3.extendedDynamicState3SampleMask,
                             dynamic3.extendedDynamicState3AlphaToCoverageEnable,
-                            dynamic3.extendedDynamicState3AlphaToOneEnable,
                             dynamic3.extendedDynamicState3LogicOpEnable,
                             dynamic3.extendedDynamicState3ColorBlendEnable,
                             dynamic3.extendedDynamicState3ColorBlendEquation,
                             dynamic3.extendedDynamicState3ColorWriteMask,
                             dynamic3.extendedDynamicState3DepthClipEnable,
-                            dynamic3.extendedDynamicState3ProvokingVertexMode,
                             dynamic3.extendedDynamicState3DepthClipNegativeOneToOne};
     return std::ranges::all_of(needed, [](VkBool32 feature) {
       return feature != VK_FALSE;
@@ -274,11 +266,13 @@ void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish, DriverNeeds 
   properties.pNext = &driver;
   vkGetPhysicalDeviceProperties2(physical_, &properties);
   limits_ = properties.properties.limits;
+  has_own_memory_ = properties.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
   subgroup_size_ = vulkan11.subgroupSize;
   const bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
   // A trial finds out whether a driver still fails.
   avoids_object_buffers_ = nvidia && needs != DriverNeeds::Trial;
-  shader_use_ = wish.value_or(nvidia ? ShaderUse::Pipelines : ShaderUse::Objects);
+  // Shader objects have drawn right with Mesa's driver for AMD cards only; with others they gave black pictures.
+  shader_use_ = wish.value_or(driver.driverID == VK_DRIVER_ID_MESA_RADV ? ShaderUse::Objects : ShaderUse::Pipelines);
   lucent::info("gpu", "{}, driver {} {}", properties.properties.deviceName, driver.driverName, driver.driverInfo);
 
   std::uint32_t families = 0;
@@ -329,7 +323,10 @@ void GpuDevice::create_device(DriverNeeds needs) {
     shader_use_ = ShaderUse::ObjectsAndSets;
   }
   if (!can(shader_use_) || (!trial && features.robustness.nullDescriptor == VK_FALSE)) {
-    throw std::runtime_error("the graphics driver lacks what the port draws with: update it");
+    const std::string_view lacks = features.robustness.nullDescriptor == VK_FALSE ? "nullDescriptor"
+                                   : !features.has_plain_state()                  ? "vertexInputDynamicState"
+                                                                                  : "shaderObject";
+    throw std::runtime_error(std::format("the graphics driver lacks what the port draws with ({}): update it", lacks));
   }
   std::vector<const char *> extensions;
   std::ranges::copy_if(kDeviceExtensions, std::back_inserter(extensions), [&found](const char *name) {
@@ -352,7 +349,6 @@ void GpuDevice::create_device(DriverNeeds needs) {
   if (uses_pipelines(shader_use_) && !own_state) {
     add(kPlainExtensions);
   } else {
-    features.leave_out(features.dynamic2);
     features.leave_out(features.dynamic_vertices);
   }
   if (shader_use_ == ShaderUse::Pipelines && !own_state) {

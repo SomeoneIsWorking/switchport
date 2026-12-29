@@ -5,7 +5,7 @@
 
 namespace switchport::nvn {
 
-/// The graphics card's own copy of a memory pool the program can touch, for the way of `ShaderUse` that shares nothing.
+/// The graphics card's own copy of a memory pool the program can touch; `PoolStore` says which pools get one.
 class PoolCopy {
 public:
   /// Bytes.

@@ -28,6 +28,9 @@ public:
   [[nodiscard]] const TargetShape &shape() const {
     return shape_;
   }
+  [[nodiscard]] const TextureUse &depth() const {
+    return targets_.depth;
+  }
   [[nodiscard]] VkExtent2D extent() const {
     return extent_;
   }

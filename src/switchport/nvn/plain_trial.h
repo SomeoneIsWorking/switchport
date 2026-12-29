@@ -90,7 +90,7 @@ private:
   GpuStream stream_;
   std::unique_ptr<DescriptorSets> sets_;
   Pipelines pipelines_;
-  DrawState state_{false};
+  DrawState state_{ShaderUse::Plain};
   TargetShape target_{};
   ShaderVariant add_;
   ShaderVariant vertices_;
