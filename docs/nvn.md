@@ -18,7 +18,7 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 
 | Pool | On the host |
 |---|---|
-| The CPU may touch it | Vulkan memory placed at the guest's own address; ordinary pages with the same content return when the pool ends. A driver that cannot place memory, as on Windows, takes the guest's own pages instead. `ShaderUse::Plain` shares nothing: the pool has a copy on the card, see below. A card with memory of its own gets such a copy of every pool in the CPU's cache, whatever the use |
+| The CPU may touch it | Vulkan memory placed at the guest's own address; ordinary pages with the same content return when the pool ends. A driver that cannot place memory, as on Windows, takes the guest's own pages instead. `ShaderUse::Plain` shares nothing: the pool has a copy on the card, see below. A card with memory of its own gets such a copy of every pool in the CPU's cache, whatever the use, unless it is AMD's (`GpuDevice::rereads_shared_memory`) |
 | No CPU access | A buffer on the graphics card, filled from the guest memory at first use |
 | Virtual | Addresses only, with a table of what is mapped where |
 

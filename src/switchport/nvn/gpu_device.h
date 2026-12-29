@@ -86,9 +86,9 @@ public:
   [[nodiscard]] SharedPages shared_pages() const {
     return shared_pages_;
   }
-  /// The card reads its own memory much faster than the program's.
-  [[nodiscard]] bool has_own_memory() const {
-    return has_own_memory_;
+  /// The card fetches the program's memory over the bus at every use, so a copy of its own is much faster.
+  [[nodiscard]] bool rereads_shared_memory() const {
+    return rereads_shared_memory_;
   }
   /// The driver can say why the graphics card was lost (VK_EXT_device_fault).
   [[nodiscard]] bool explains_faults() const {
@@ -131,7 +131,7 @@ private:
   /// The driver fails with shader objects and descriptor buffers together.
   bool avoids_object_buffers_ = false;
   SharedPages shared_pages_ = SharedPages::Placed;
-  bool has_own_memory_ = false;
+  bool rereads_shared_memory_ = false;
   bool explains_faults_ = false;
   bool marks_commands_ = false;
   bool computes_doubles_ = false;

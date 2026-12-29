@@ -266,12 +266,15 @@ void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish, DriverNeeds 
   properties.pNext = &driver;
   vkGetPhysicalDeviceProperties2(physical_, &properties);
   limits_ = properties.properties.limits;
-  has_own_memory_ = properties.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+  constexpr std::uint32_t kAmd = 0x1002;
+  // AMD's cards keep in their cache what they read from the CPU's memory.
+  rereads_shared_memory_ = properties.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
+                           properties.properties.vendorID != kAmd;
   subgroup_size_ = vulkan11.subgroupSize;
   const bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
   // A trial finds out whether a driver still fails.
   avoids_object_buffers_ = nvidia && needs != DriverNeeds::Trial;
-  // Shader objects have drawn right with Mesa's driver for AMD cards only; with others they gave black pictures.
+  // Shader objects have drawn right with Mesa's driver for AMD cards only; with NVIDIA's they gave black pictures.
   shader_use_ = wish.value_or(driver.driverID == VK_DRIVER_ID_MESA_RADV ? ShaderUse::Objects : ShaderUse::Pipelines);
   lucent::info("gpu", "{}, driver {} {}", properties.properties.deviceName, driver.driverName, driver.driverInfo);
 

@@ -155,8 +155,8 @@ public:
   [[nodiscard]] std::vector<Pool *> take_unfilled();
 
 private:
-  /// Whether the card gets a copy of a pool the program can touch. A card with its own memory gets one of each pool of
-  /// which the program says what it wrote.
+  /// Whether the card gets a copy of a pool the program can touch. A card that reads shared memory anew each time
+  /// gets one of each pool of which the program says what it wrote.
   [[nodiscard]] bool copies(const Pool &pool) const;
 
   static constexpr std::uint64_t kFirstVirtualIdentity = 1ULL << 60;

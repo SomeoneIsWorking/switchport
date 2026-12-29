@@ -160,7 +160,7 @@ Pool *PoolStore::create(std::uint8_t *memory, std::uint64_t size, std::uint32_t 
 
 bool PoolStore::copies(const Pool &pool) const {
   return pool.cpu_visible() &&
-         (device_.shared_pages() == SharedPages::None || (device_.has_own_memory() && pool.flushes.has_value()));
+         (device_.shared_pages() == SharedPages::None || (device_.rereads_shared_memory() && pool.flushes.has_value()));
 }
 
 VkDeviceAddress PoolStore::address(Pool &pool) {

@@ -18,3 +18,6 @@ Three reports about Sparks of Hope: Revamped 0.4.0, all on Windows.
   driver only. Pipelines are now the default for all others. Whether that ends the black picture is for a player with such a card to say.
 - **Slow**: a pool in the CPU's cache was read over PCI Express at every use. A card with memory of its own now gets a copy of each such pool (`PoolStore::copies`),
   which `PoolCopy` keeps alike. Lexyana82 measured 40.6 ms a picture without and 16.8 ms with copies on an RTX 3080.
+
+AMD's cards share these pools as before. On an RX 6700 XT at 4K on 2026-12-29, two runs of each by turns on a busy PC: the graphics card 13.7 and 8.6 ms a picture shared, 10.0 and
+13.3 copied, so no gain to see; the renderer's thread 3.5 and 2.0 ms shared, 7.6 and 8.8 copied; about 500 MB more memory with copies.
