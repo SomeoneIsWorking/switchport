@@ -17,4 +17,6 @@ Seen with `SPARKS_SHADER_USE=pipelines` and `MESA_SHADER_CACHE_DISABLE=true` on 
 **Fix:** `PipelineHistory` (`nvn/pipeline_history.h`), `docs/translation.md`.
 The same run with a history: 516 pipelines ready in time and 6 made while drawing, 29 ms of waiting in all, none over 8 ms.
 
+A first start with a port's list of 2272: 521 ready in time, none made while drawing, 1 ms of waiting.
+
 Left: a player with an NVIDIA card has to say how it feels there.
