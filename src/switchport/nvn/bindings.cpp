@@ -93,6 +93,29 @@ template <typename Slots, typename Command> void store(Slots &slots, const Comma
   }
 }
 
+bool reads_stencil(const TextureDescriptor &texture) {
+  return ((texture.view.set & TextureViewRecord::kStencilMode) != 0 ? texture.view.reads_stencil
+                                                                    : texture.texture->reads_stencil) != 0;
+}
+
+/// Which integers a shader gets from the texture; 0 when it gets floats.
+std::uint16_t number_kind(const TextureDescriptor &texture) {
+  const FormatInfo &format = format_info(format_of(texture));
+  if (format.has_stencil && (!format.is_depth || reads_stencil(texture))) {
+    return kSamplerUnsigned;
+  }
+  switch (format.kind) {
+  case NumberKind::Uint:
+  case NumberKind::Uscaled:
+    return kSamplerUnsigned;
+  case NumberKind::Sint:
+  case NumberKind::Sscaled:
+    return kSamplerSigned;
+  default:
+    return 0;
+  }
+}
+
 } // namespace
 
 /// Answers what a stage's slots hold from the handles bound to it.
@@ -105,7 +128,8 @@ public:
                                  : slot < stage_.textures.size() ? stage_.textures.at(slot)
                                                                  : 0;
     const TextureDescriptor *texture = bindings_.texture(handle);
-    return texture == nullptr ? kSamplerNone : sampler_kind(target_of(*texture));
+    return texture == nullptr ? std::uint16_t{kSamplerNone}
+                              : static_cast<std::uint16_t>(sampler_kind(target_of(*texture)) | number_kind(*texture));
   }
   [[nodiscard]] std::uint16_t image_kind(std::uint32_t slot) const override {
     const TextureDescriptor *texture = bindings_.texture(stage_.images.at(slot));
@@ -127,9 +151,11 @@ Bindings::Bindings(const GpuDevice &device,
                    PoolStore &pools,
                    ImageStore &images,
                    ShaderStore &shaders,
-                   FrameTrace &trace)
+                   FrameTrace &trace,
+                   FrameSample &sample)
     : device_(device), stream_(stream), pools_(pools), images_(images), shaders_(shaders), trace_(trace),
-      sets_(make_descriptor_sets(device, layout, stream)), samplers_(device), no_sampler_(samplers_.intern({})->handle),
+      sample_(sample), sets_(make_descriptor_sets(device, layout, stream)), samplers_(device),
+      no_sampler_(samplers_.intern({})->handle),
       own_set_bytes_(layout.offset(kLastOwnBinding) + layout.descriptor_bytes(kLastOwnBinding)) {
   nothing_.sampler = no_sampler_;
   sets_->prepare(nothing_);
@@ -214,11 +240,15 @@ BufferPlace Bindings::place(VkDeviceAddress address, std::uint64_t size, bool is
   } else if (place) {
     pools_.will_read(*place, size);
   }
-  return place ? BufferPlace{.buffer = place->pool->buffer(),
-                             .offset = place->offset,
-                             .address = address,
-                             .size = std::min(size, place->left())}
-               : BufferPlace{};
+  const BufferPlace held = place ? BufferPlace{.buffer = place->pool->buffer(),
+                                               .offset = place->offset,
+                                               .address = address,
+                                               .size = std::min(size, place->left())}
+                                 : BufferPlace{};
+  if (is_written) {
+    sample_.writes(held);
+  }
+  return held;
 }
 
 void Bindings::begin_set(DescriptorSets::Kind kind, std::uint32_t bytes) {
@@ -271,7 +301,7 @@ Bindings::Set Bindings::prepare(NVNshaderStage which,
       each.dirty = true;
     }
   }
-  if (!stage.dirty) {
+  if (!stage.dirty && !sample_.on()) {
     return {.variant = variant, .set = stage.set, .changed = false};
   }
   begin_set(DescriptorSets::Kind::Stage, variant->descriptor_bytes);

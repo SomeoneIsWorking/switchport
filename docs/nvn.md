@@ -89,6 +89,9 @@ image of the target's size, and the draw reads that image in the scene's place. 
   textures, constants, the first 2048 words of storage and texel buffers, and what is not bound. `TextureProbe` copies one
   layer of a texture at the end of the frame or before the first use of a shader; programs reuse memory within a frame, so
   the end shows only what came last. `Driver::read_memory` returns the graphics card's memory.
+- `FrameSample` puts eight texels of every image and the first 64 bytes of every buffer that a pass or dispatch of one frame wrote into the log, with
+  the shaders at work. It is for a card nobody here has: the first line that differs in kind from the same scene elsewhere is the fault. Texels are hexadecimal,
+  formats are Vulkan's numbers; a port asks with `Driver::sample_frame`, for a player's run too.
 - `Options::shader_folder` keeps every shader as SPIR-V, named by hash and stage.
 
 ## A lost graphics card

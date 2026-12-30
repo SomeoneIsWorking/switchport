@@ -193,6 +193,7 @@ void RenderPass::leave() {
   if (open_) {
     vkCmdEndRendering(stream_.commands());
     open_ = false;
+    sample_.after_work();
   }
 }
 

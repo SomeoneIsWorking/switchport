@@ -156,6 +156,12 @@ public:
   /// The image last used for a place in memory, or null.
   [[nodiscard]] Image *at(std::uint64_t storage) const;
 
+  /// How many times the graphics card was told to write an image, and the images written after so many.
+  [[nodiscard]] std::uint64_t writes() const {
+    return writes_;
+  }
+  [[nodiscard]] std::vector<Image *> written_after(std::uint64_t writes) const;
+
   /// Grows when a texture got another image, so descriptors of it are stale.
   [[nodiscard]] std::uint64_t generation() const {
     return generation_;

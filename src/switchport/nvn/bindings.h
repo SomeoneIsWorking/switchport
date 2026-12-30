@@ -2,6 +2,7 @@
 
 #include "switchport/nvn/commands.h"
 #include "switchport/nvn/descriptor_sets.h"
+#include "switchport/nvn/frame_sample.h"
 #include "switchport/nvn/frame_trace.h"
 #include "switchport/nvn/images.h"
 #include "switchport/nvn/samplers.h"
@@ -25,7 +26,8 @@ public:
            PoolStore &pools,
            ImageStore &images,
            ShaderStore &shaders,
-           FrameTrace &trace);
+           FrameTrace &trace,
+           FrameSample &sample);
 
   void take(const BindBuffers &command);
   void take(const BindHandles &command);
@@ -124,6 +126,7 @@ private:
   ImageStore &images_;
   ShaderStore &shaders_;
   FrameTrace &trace_;
+  FrameSample &sample_;
   std::unique_ptr<DescriptorSets> sets_;
   SamplerStore samplers_;
   /// Goes with a texture the program bound without one.

@@ -800,6 +800,17 @@ void ImageStore::finish_batch() {
   }
 }
 
+std::vector<Image *> ImageStore::written_after(std::uint64_t writes) const {
+  std::vector<Image *> found;
+  for (const auto &[storage, image] : images_) {
+    if (image->last_write > writes && !image->textures.empty()) {
+      found.push_back(image.get());
+    }
+  }
+  std::ranges::sort(found, {}, &Image::last_write);
+  return found;
+}
+
 Image *ImageStore::at(std::uint64_t storage) const {
   Image *latest = nullptr;
   for (auto [each, end] = images_.equal_range(storage); each != end; ++each) {

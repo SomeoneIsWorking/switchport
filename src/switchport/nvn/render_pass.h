@@ -2,6 +2,7 @@
 
 #include "switchport/nvn/commands.h"
 #include "switchport/nvn/draw_state.h"
+#include "switchport/nvn/frame_sample.h"
 #include "switchport/nvn/images.h"
 
 #include <array>
@@ -12,7 +13,8 @@ namespace switchport::nvn {
 /// clear and closes when something else has to run.
 class RenderPass {
 public:
-  RenderPass(GpuStream &stream, ImageStore &images) : stream_(stream), images_(images) {}
+  RenderPass(GpuStream &stream, ImageStore &images, FrameSample &sample)
+      : stream_(stream), images_(images), sample_(sample) {}
 
   void set_targets(const SetRenderTargets &targets);
   void clear(const ClearColor &command, const VkRect2D &area);
@@ -46,6 +48,7 @@ private:
 
   GpuStream &stream_;
   ImageStore &images_;
+  FrameSample &sample_;
   SetRenderTargets targets_;
   TargetShape shape_;
   VkExtent2D extent_{};

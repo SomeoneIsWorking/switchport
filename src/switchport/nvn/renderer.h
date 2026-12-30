@@ -2,6 +2,7 @@
 
 #include "switchport/nvn/bindings.h"
 #include "switchport/nvn/draw_state.h"
+#include "switchport/nvn/frame_sample.h"
 #include "switchport/nvn/frame_trace.h"
 #include "switchport/nvn/image_addresses.h"
 #include "switchport/nvn/pipelines.h"
@@ -40,6 +41,10 @@ public:
 
   [[nodiscard]] FrameTrace &trace() {
     return trace_;
+  }
+
+  [[nodiscard]] FrameSample &sample() {
+    return sample_;
   }
 
   [[nodiscard]] TextureProbe &probe() {
@@ -131,6 +136,7 @@ private:
   PoolStore pools_;
   ImageAddresses image_addresses_;
   GpuStream stream_;
+  FrameSample sample_;
   RenderPass pass_;
   ImageStore images_;
   ShaderStore shaders_;

@@ -82,14 +82,14 @@ Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
                    [this] {
                      return image_addresses_.describe_written();
                    }}),
-      pass_(stream_, images_), images_(device,
-                                       stream_,
-                                       pools_,
-                                       image_addresses_,
-                                       [this] {
-                                         pass_.leave();
-                                       }),
-      shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_, trace_),
+      sample_(stream_, images_), pass_(stream_, images_, sample_), images_(device,
+                                                                           stream_,
+                                                                           pools_,
+                                                                           image_addresses_,
+                                                                           [this] {
+                                                                             pass_.leave();
+                                                                           }),
+      shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_, trace_, sample_),
       transfers_(stream_, pools_, images_), probe_(stream_, images_), state_(device.shader_use()) {
   if (uses_pipelines(device.shader_use())) {
     pipelines_.emplace(device, layout_);
@@ -152,6 +152,7 @@ void Renderer::next_frame() {
   images_.next_frame();
   pools_.next_picture();
   trace_.next_frame();
+  sample_.next_frame();
   coarse_depth_.next_frame();
 }
 
@@ -171,6 +172,7 @@ template <typename Command> void Renderer::transfer(const std::uint8_t *data) {
   open_commands();
   stream_.mark(stream_.commands(), name_of(Command::kOp));
   transfers_.run(payload<Command>(data));
+  sample_.after_work();
   barrier_waiting_ = true;
 }
 
@@ -468,6 +470,10 @@ bool Renderer::prepare_draw(std::uint32_t primitive, std::uint64_t mesh) {
   bind_vertex_buffers();
   const ShaderCode *fragment = program_[NVN_SHADER_STAGE_FRAGMENT];
   stream_.mark(commands, "a draw", {program_[NVN_SHADER_STAGE_VERTEX]->hash, fragment == nullptr ? 0 : fragment->hash});
+  sample_.uses(program_[NVN_SHADER_STAGE_VERTEX]->hash);
+  if (fragment != nullptr) {
+    sample_.uses(fragment->hash);
+  }
   ++counts_.draws;
   ++since_flush_;
   return true;
@@ -733,6 +739,8 @@ void Renderer::dispatch(const Dispatch &command) {
     vkCmdDispatch(commands, command.groups[0], command.groups[1], command.groups[2]);
   }
   dispatched_ = true;
+  sample_.uses(code->hash);
+  sample_.after_work();
   ++counts_.dispatches;
 }
 

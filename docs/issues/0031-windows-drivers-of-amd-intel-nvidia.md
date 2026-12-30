@@ -6,7 +6,7 @@ symptom: "an Intel Arc card is refused at the start, a Radeon 890M draws black i
 state_items: [S008]
 tags: [graphics, windows]
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 ---
 
 Three reports about Sparks of Hope: Revamped 0.4.0, all on Windows.
@@ -21,3 +21,6 @@ Three reports about Sparks of Hope: Revamped 0.4.0, all on Windows.
 
 AMD's cards share these pools as before. On an RX 6700 XT at 4K on 2026-12-29, two runs of each by turns on a busy PC: the graphics card 13.7 and 8.6 ms a picture shared, 10.0 and
 13.3 copied, so no gain to see; the renderer's thread 3.5 and 2.0 ms shared, 7.6 and 8.8 copied; about 500 MB more memory with copies.
+
+The 890M still draws black with pipelines (Sparks of Hope 0.5.0 or later, player's word of 2026-12-30), so shader objects were not the cause. `FrameSample` now writes a few values of
+everything each pass of one frame made to the log, to be compared with the same scene on another card; `Driver::sample_frame` asks for it.

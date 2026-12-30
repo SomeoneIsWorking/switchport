@@ -29,6 +29,9 @@ enum SamplerKind : std::uint16_t {
   kSamplerArray = 1 << 8,
   kSamplerMultisample = 1 << 9,
   kSamplerShadow = 1 << 10,
+  /// Of a bound texture: its format holds integers, which a shader has to read as such.
+  kSamplerSigned = 1 << 11,
+  kSamplerUnsigned = 1 << 12,
 };
 [[nodiscard]] std::uint16_t sampler_kind(NVNtextureTarget target);
 

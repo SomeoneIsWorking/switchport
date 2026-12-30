@@ -148,6 +148,10 @@ internal static class BindingRanges
 /// <summary>Answers the translator's questions from a request, and hands out binding numbers.</summary>
 internal sealed unsafe class RequestAccessor(TranslationRequest* request) : IGpuAccessor
 {
+    // The renderer's kSamplerSigned and kSamplerUnsigned: a bound texture whose format holds integers.
+    private const ushort SignedTexture = 1 << 11;
+    private const ushort UnsignedTexture = 1 << 12;
+
     private readonly int[] _taken = new int[Enum.GetValues<BindingRange>().Length];
 
     public List<string> Messages { get; } = [];
@@ -266,7 +270,14 @@ internal sealed unsafe class RequestAccessor(TranslationRequest* request) : IGpu
             return SamplerType.Texture2D;
         }
 
-        return (SamplerType)type;
+        return (SamplerType)(type & ~(SignedTexture | UnsignedTexture));
+    }
+
+    public AttributeType QuerySampledType(int handle, int cbufSlot = -1)
+    {
+        int slot = Handles.Slot(handle, cbufSlot, image: false);
+        ushort type = slot >= 0 ? request->TextureTypes[slot] : (ushort)0;
+        return (type & UnsignedTexture) != 0 ? AttributeType.Uint : (type & SignedTexture) != 0 ? AttributeType.Sint : AttributeType.Float;
     }
 
     public TextureFormat QueryTextureFormat(int handle, int cbufSlot = -1)

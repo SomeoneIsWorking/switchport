@@ -147,6 +147,10 @@ std::optional<std::string> Driver::trace_frame(std::chrono::milliseconds timeout
   return parts_->renderer.trace().take(timeout);
 }
 
+void Driver::sample_frame() {
+  parts_->renderer.sample().ask();
+}
+
 bool Driver::stopped() const {
   return parts_->renderer.stream().lost() || parts_->thread.failed();
 }

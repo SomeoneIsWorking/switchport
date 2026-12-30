@@ -68,6 +68,8 @@ public:
   [[nodiscard]] std::vector<std::uint8_t> read_memory(std::uint64_t address, std::size_t bytes);
   /// Everything drawn for the next frame, as text for a maintainer.
   [[nodiscard]] std::optional<std::string> trace_frame(std::chrono::milliseconds timeout);
+  /// Has the log get a few values of everything drawn for the next frame.
+  void sample_frame();
   /// What the renderer has done so far, for a maintainer to read.
   [[nodiscard]] std::string describe() const;
 
