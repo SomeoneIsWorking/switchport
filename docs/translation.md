@@ -21,6 +21,9 @@ for them; what is missing is translated when it is reached, as before. Two sourc
 
 - **This player's own runs.** `CodeHistory` (`cpu/code_history.h`) writes down where each block starts that a core had to translate, and
   `ShaderHistory` (`nvn/shader_history.h`) what went into each shader's translation: code, state, kinds of textures.
+  With `ShaderUse::Pipelines` and `Plain` the driver compiles a shader only when a pipeline is made, so `PipelineHistory`
+  (`nvn/pipeline_history.h`) writes those down too: the shaders by `ShaderVariant::identity` and the state. One is made in advance once all its shaders are there. The
+  renderer waits for one that is being made and makes one that nobody began. The two ways hold different state, so each starts the file over.
 - **Lists that come with a port**, from other runs: the same files, but shaders without their code. Those wait until the program loads
   a shader with the same hash, and then are translated from the program's code before it draws with it.
 
@@ -38,7 +41,7 @@ could be kept instead, which would save those seconds of background work and nee
 ## Looking inside
 
 - The log channel `first` has everything done for the first time, with the system tick: `code <core> <location> <ns>`,
-  `loaded <stage> <hash>`, `shader <stage> <hash> <translating> <building>`, `texture <format> <bytes> <time>`, and `picture <n>` for the pictures around them.
+  `loaded <stage> <hash>`, `shader <stage> <hash> <translating> <building>`, `pipeline <time>` for one the renderer made and `prepared pipeline <time>` for one it took, `texture <format> <bytes> <time>`, and `picture <n>` for the pictures around them.
 - `switchport_replay_translation` repeats the translation of a recorded run without the game: its `code` lines, on four threads, in windows
   of 50 ms. It prints what the slowest core of each window lost. Compare changes to the translator with it.
 - dynarmic's own tests (`-DDYNARMIC_TESTS=ON`) have cases for several processors on one set of translations: `[shared]`.

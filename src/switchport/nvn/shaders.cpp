@@ -260,12 +260,20 @@ ShaderStore::~ShaderStore() {
   }
 }
 
-void ShaderStore::remember(const history::Files &files) {
+void ShaderStore::stop_preparing() {
+  if (history_ != nullptr) {
+    history_->stop();
+  }
+}
+
+void ShaderStore::remember(const history::Files &files, std::function<void(const ShaderVariant &)> ready) {
   if (!files.own.empty()) {
     history_ = std::make_unique<ShaderHistory>(
-        files, [this](const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) {
+        files,
+        [this](const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) {
           return translate(code, state, slots);
-        });
+        },
+        std::move(ready));
   }
 }
 
@@ -346,10 +354,11 @@ const ShaderVariant *ShaderStore::find(ShaderCode &code, const ShaderState &stat
   }
   if (variant == nullptr) {
     ++translations_;
-    variant = code.variants.emplace_back(translate(code, wanted, slots)).get();
+    ShaderVariant &made = *code.variants.emplace_back(translate(code, wanted, slots));
     if (history_ != nullptr) {
-      history_->add(code, *variant, SlotKinds(slots));
+      history_->add(code, made, SlotKinds(slots));
     }
+    variant = &made;
   }
   return variant->usable() ? variant : nullptr;
 }

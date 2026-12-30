@@ -36,7 +36,7 @@ public:
                shader_options.use),
         renderer(device, process.timeline()), presenter(device, renderer, surface), thread(process.timeline()) {
     renderer.shaders().write_to(shader_options.dump_folder);
-    renderer.shaders().remember(shader_options.history);
+    renderer.remember(shader_options.history, shader_options.pipeline_history);
     Functions functions;
     const DriverContext context{.process = process,
                                 .renderer = renderer,

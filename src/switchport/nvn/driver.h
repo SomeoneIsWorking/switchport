@@ -29,6 +29,8 @@ struct ShaderOptions {
   std::filesystem::path dump_folder;
   /// What this run translates, to prepare the next one.
   history::Files history;
+  /// The same for pipelines, where the graphics driver draws with them.
+  history::Files pipeline_history;
   /// For maintainers; without it the graphics driver decides.
   std::optional<ShaderUse> use;
 };

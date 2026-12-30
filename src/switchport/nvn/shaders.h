@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -119,6 +120,8 @@ struct ShaderVariant {
     return handle != VK_NULL_HANDLE || module != VK_NULL_HANDLE;
   }
   ShaderState state;
+  /// The same in every run; 0 where nothing is remembered.
+  std::uint64_t identity = 0;
   std::vector<ShaderResource> resources;
   /// Bytes of the descriptor set up to the last resource.
   std::uint32_t descriptor_bytes = 0;
@@ -183,7 +186,10 @@ public:
     folder_ = std::move(folder);
   }
   /// Prepares in the background what earlier runs with this file translated, and adds what this one does.
-  void remember(const history::Files &files);
+  /// `ready` may be empty, and is called on any thread for every translation until `stop_preparing`.
+  void remember(const history::Files &files, std::function<void(const ShaderVariant &)> ready);
+  /// Prepares no more; the translations stay.
+  void stop_preparing();
   ShaderStore(const ShaderStore &) = delete;
   ShaderStore &operator=(const ShaderStore &) = delete;
 

@@ -12,6 +12,7 @@
 #include <iostream>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -28,8 +29,8 @@ inline constexpr std::size_t kBlocksTogether = 65536;
 inline constexpr std::string_view kHelp =
     R"(usage: switchport_merge_history OUT IN...
 
-Writes the files `code` and `shaders` to the folder OUT, from those in the folders IN, which are the history folders of
-players' runs or earlier results. The result has addresses, hashes and drawing state, and nothing of the game itself.
+Writes the files `code`, `shaders` and `pipelines` to the folder OUT, from those in the folders IN, which are the history
+folders of players' runs or earlier results. Folders without pipelines are fine: only some ways to draw have them. The result has addresses, hashes and drawing state, and nothing of the game itself.
 
 Prints how many blocks and shaders each folder added. Refuses folders of different versions of the game.
 )";
@@ -88,7 +89,25 @@ void merge(const std::filesystem::path &out, std::span<char *> folders) {
     return 1;
   });
   history::write_records(out / "shaders", shaders);
-  std::cout << std::format("{} blocks, {} shaders\n", blocks.size(), shaders.records.size());
+
+  std::vector<char *> with_pipelines;
+  std::ranges::copy_if(folders, std::back_inserter(with_pipelines), [](const std::filesystem::path folder) {
+    return std::filesystem::exists(folder / "pipelines");
+  });
+  history::Records pipelines;
+  std::set<history::Record> known_pipelines;
+  pipelines.key = read_all(with_pipelines, "pipelines", "pipelines", [&](const history::Record &record) -> std::size_t {
+    if (!known_pipelines.insert(record).second) {
+      return 0;
+    }
+    pipelines.records.push_back(record);
+    return 1;
+  });
+  if (!pipelines.records.empty()) {
+    history::write_records(out / "pipelines", pipelines);
+  }
+  std::cout << std::format(
+      "{} blocks, {} shaders, {} pipelines\n", blocks.size(), shaders.records.size(), pipelines.records.size());
 }
 
 } // namespace

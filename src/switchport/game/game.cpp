@@ -21,6 +21,7 @@ namespace {
 inline constexpr std::uint64_t kApplicationMemory = 0xCD500000;
 /// In a history folder.
 inline constexpr std::string_view kShaderHistory = "shaders";
+inline constexpr std::string_view kPipelineHistory = "pipelines";
 
 /// What the application's control data says.
 struct ControlData {
@@ -93,8 +94,10 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
         return find_export(name);
       },
       window == nullptr ? nullptr : &window->surface(),
-      nvn::ShaderOptions{
-          .dump_folder = options.shader_folder, .history = history(kShaderHistory), .use = options.shader_use});
+      nvn::ShaderOptions{.dump_folder = options.shader_folder,
+                         .history = history(kShaderHistory),
+                         .pipeline_history = history(kPipelineHistory),
+                         .use = options.shader_use});
   for (const std::string &place : options.watches) {
     watch(place);
   }

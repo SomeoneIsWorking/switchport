@@ -1,19 +1,16 @@
 #pragma once
 
+#include "switchport/history/background_work.h"
 #include "switchport/history/files.h"
 #include "switchport/history/record_file.h"
 #include "switchport/nvn/shaders.h"
 
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <stop_token>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -39,39 +36,40 @@ public:
   using Translate =
       std::function<std::unique_ptr<ShaderVariant>(const ShaderCode &, const ShaderState &, const BoundSlots &)>;
 
-  ShaderHistory(const history::Files &files, Translate translate);
+  /// Called for every translation once it has its identity, on any thread.
+  using Ready = std::function<void(const ShaderVariant &)>;
+
+  /// `ready` may be empty.
+  ShaderHistory(const history::Files &files, Translate translate, Ready ready);
 
   /// The program loaded a shader, which stays where it is: prepares it as other players' runs needed it.
   void loaded(const ShaderCode &code);
   /// What is ready by now for the shader with this hash, each once.
   [[nodiscard]] Variants take(std::uint64_t hash);
-  void add(const ShaderCode &code, const ShaderVariant &variant, const SlotKinds &slots);
-  /// Stops preparing; returns what nobody took.
+  /// Gives the translation its identity.
+  void add(const ShaderCode &code, ShaderVariant &variant, const SlotKinds &slots);
+  /// Waits for what is prepared right now and prepares no more.
+  void stop();
+  /// Stops as well; returns what nobody took.
   [[nodiscard]] Variants end();
 
 private:
-  struct Job {
-    history::Record record;
-    /// Null when the record has the code itself.
-    const ShaderCode *code = nullptr;
-  };
-  void work(const std::stop_token &stop);
-  void prepare(const Job &job);
+  /// `code` is null when the record has it itself.
+  void prepare(const history::Record &record, const ShaderCode *code);
   /// Unless the player's file has it.
   void write(std::uint64_t identity, const history::Record &record);
 
   history::RecordFile file_;
   Translate translate_;
+  Ready ready_;
   std::mutex mutex_;
-  std::condition_variable_any more_;
-  std::deque<Job> jobs_;
   /// Records that came with the port, by the hash of the shader they wait for.
   std::unordered_map<std::uint64_t, std::vector<history::Record>> shipped_;
   /// Identities in this player's file.
   std::unordered_set<std::uint64_t> written_;
   std::unordered_map<std::uint64_t, Variants> prepared_;
-  /// The last member: the threads use the others.
-  std::vector<std::jthread> threads_;
+  /// The last member: its threads use the others.
+  history::BackgroundWork work_;
 };
 
 } // namespace switchport::nvn

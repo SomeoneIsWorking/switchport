@@ -32,6 +32,8 @@ public:
   [[nodiscard]] ImageStore &images() {
     return images_;
   }
+  /// Prepares in the background what earlier runs drew with, and adds what this one does. Call before the first shader.
+  void remember(const history::Files &shaders, const history::Files &pipelines);
   [[nodiscard]] ShaderStore &shaders() {
     return shaders_;
   }

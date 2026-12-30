@@ -96,7 +96,20 @@ Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
   }
 }
 
+void Renderer::remember(const history::Files &shaders, const history::Files &pipelines) {
+  if (!pipelines_) {
+    shaders_.remember(shaders, {});
+    return;
+  }
+  pipelines_->remember(pipelines);
+  shaders_.remember(shaders, [this](const ShaderVariant &shader) {
+    pipelines_->ready(shader);
+  });
+}
+
 Renderer::~Renderer() {
+  // Its threads tell the pipelines, which go first.
+  shaders_.stop_preparing();
   device_.wait_idle();
 }
 

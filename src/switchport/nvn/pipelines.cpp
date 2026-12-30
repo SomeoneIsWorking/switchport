@@ -1,11 +1,11 @@
 #include "switchport/nvn/pipelines.h"
 
 #include "switchport/cpu/core.h"
-#include "switchport/memory/content_hash.h"
 
 #include <lucent/log.h>
 
-#include <algorithm>
+#include <array>
+#include <optional>
 
 namespace switchport::nvn {
 
@@ -48,6 +48,7 @@ constexpr std::array kDynamicState = {
     VK_DYNAMIC_STATE_ALPHA_TO_COVERAGE_ENABLE_EXT,
 };
 constexpr std::size_t kFixedStates = 11;
+constexpr std::size_t kGraphicsStages = 5;
 
 /// A pipeline takes every topology of the class it was made for.
 VkPrimitiveTopology class_of(VkPrimitiveTopology topology) {
@@ -84,17 +85,6 @@ template <typename Structure> Structure left_open(VkStructureType type) {
 
 } // namespace
 
-std::size_t Pipelines::KeyHash::operator()(const Key &key) const {
-  std::uint64_t hash = memory::content_hash(static_cast<const void *>(key.shaders.data()), sizeof(key.shaders));
-  hash = memory::content_hash(key.colors.data(), sizeof(key.colors), hash);
-  hash = memory::content_hash(static_cast<const void *>(&key.state), sizeof(key.state), hash);
-  const std::array<std::uint32_t, 4> rest{key.color_count,
-                                          static_cast<std::uint32_t>(key.depth),
-                                          static_cast<std::uint32_t>(key.stencil),
-                                          static_cast<std::uint32_t>(key.topology)};
-  return memory::content_hash(rest.data(), sizeof(rest), hash);
-}
-
 Pipelines::Pipelines(const GpuDevice &device, const DescriptorLayout &layout)
     : device_(device), layout_(layout), sets_most_(device.shader_use() != ShaderUse::Plain) {
   const VkPipelineCacheCreateInfo info{.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
@@ -106,36 +96,92 @@ Pipelines::Pipelines(const GpuDevice &device, const DescriptorLayout &layout)
 }
 
 Pipelines::~Pipelines() {
-  for (const auto &[key, pipeline] : graphics_) {
-    vkDestroyPipeline(device_.handle(), pipeline, nullptr);
+  if (history_ != nullptr) {
+    for (VkPipeline pipeline : history_->end()) {
+      vkDestroyPipeline(device_.handle(), pipeline, nullptr);
+    }
   }
-  for (const auto &[shader, pipeline] : compute_) {
+  for (const auto &[key, pipeline] : made_) {
     vkDestroyPipeline(device_.handle(), pipeline, nullptr);
   }
   vkDestroyPipelineCache(device_.handle(), cache_, nullptr);
+}
+
+void Pipelines::remember(const history::Files &files) {
+  if (!files.own.empty()) {
+    history_ = std::make_unique<PipelineHistory>(files, sets_most_ ? "" : "plain", [this](const PipelineKey &key) {
+      return create(key);
+    });
+  }
+}
+
+void Pipelines::ready(const ShaderVariant &shader) {
+  if (history_ != nullptr) {
+    history_->ready(shader.identity, shader.module);
+  }
 }
 
 VkPipeline Pipelines::graphics(std::span<const ShaderVariant *const> shaders,
                                const TargetShape &targets,
                                std::uint32_t primitive,
                                const FixedState &state) {
-  Key key{.color_count = targets.colors,
-          .depth = targets.depth_format,
-          .stencil = targets.stencil_format,
-          .topology = class_of(topology(primitive)),
-          .state = state};
-  key.colors = targets.color_formats;
+  PipelineKey key{.state = {.colors = targets.color_formats,
+                            .color_count = targets.colors,
+                            .depth = targets.depth_format,
+                            .stencil = targets.stencil_format,
+                            .topology = class_of(topology(primitive)),
+                            .fixed = state}};
   for (std::size_t stage = 0; stage < kGraphicsStages; ++stage) {
     key.shaders.at(stage) = shaders[stage] == nullptr ? VK_NULL_HANDLE : shaders[stage]->module;
   }
-  if (last_ == nullptr || !(last_->first == key)) {
-    const auto known = graphics_.find(key);
-    last_ = known != graphics_.end() ? &*known : &*graphics_.emplace(key, create(key)).first;
+  return find(key, shaders);
+}
+
+VkPipeline Pipelines::compute(const ShaderVariant &shader) {
+  PipelineKey key;
+  key.shaders.at(NVN_SHADER_STAGE_COMPUTE) = shader.module;
+  std::array<const ShaderVariant *, kStages> shaders{};
+  shaders.at(NVN_SHADER_STAGE_COMPUTE) = &shader;
+  return find(key, shaders);
+}
+
+VkPipeline Pipelines::find(const PipelineKey &key, std::span<const ShaderVariant *const> shaders) {
+  if (last_ != nullptr && last_->first == key) {
+    return last_->second;
+  }
+  const auto known = made_.find(key);
+  if (known != made_.end()) {
+    last_ = &*known;
+    return last_->second;
+  }
+  const std::uint64_t begin = cpu::system_tick();
+  const std::optional<VkPipeline> prepared = history_ == nullptr ? std::nullopt : history_->take(key);
+  last_ = &*made_.emplace(key, prepared ? *prepared : create(key)).first;
+  const std::uint64_t took = cpu::system_tick() - begin;
+  ticks_ += took;
+  lucent::debug("first", "{} {} {}", begin + took, prepared ? "prepared pipeline" : "pipeline", took);
+  if (history_ != nullptr && !prepared) {
+    PipelineRecord record{.state = key.state};
+    bool lasting = true;
+    for (std::size_t stage = 0; stage < shaders.size(); ++stage) {
+      if (shaders[stage] != nullptr) {
+        record.shaders.at(stage) = shaders[stage]->identity;
+        lasting = lasting && shaders[stage]->identity != 0;
+      }
+    }
+    if (lasting) {
+      history_->add(record);
+    }
   }
   return last_->second;
 }
 
-VkPipeline Pipelines::create(const Key &key) {
+VkPipeline Pipelines::create(const PipelineKey &key) const {
+  VkShaderModule compute = key.shaders.at(NVN_SHADER_STAGE_COMPUTE);
+  return compute == VK_NULL_HANDLE ? create_graphics(key) : create_compute(compute);
+}
+
+VkPipeline Pipelines::create_graphics(const PipelineKey &key) const {
   std::array<VkPipelineShaderStageCreateInfo, kGraphicsStages> stages{};
   std::uint32_t stage_count = 0;
   for (std::size_t stage = 0; stage < kGraphicsStages; ++stage) {
@@ -146,16 +192,16 @@ VkPipeline Pipelines::create(const Key &key) {
   const VkPipelineRenderingCreateInfo targets{.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
                                               .pNext = nullptr,
                                               .viewMask = 0,
-                                              .colorAttachmentCount = key.color_count,
-                                              .pColorAttachmentFormats = key.colors.data(),
-                                              .depthAttachmentFormat = key.depth,
-                                              .stencilAttachmentFormat = key.stencil};
+                                              .colorAttachmentCount = key.state.color_count,
+                                              .pColorAttachmentFormats = key.state.colors.data(),
+                                              .depthAttachmentFormat = key.state.depth,
+                                              .stencilAttachmentFormat = key.state.stencil};
   auto assembly =
       left_open<VkPipelineInputAssemblyStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO);
-  assembly.topology = key.topology;
+  assembly.topology = key.state.topology;
   auto tessellation =
       left_open<VkPipelineTessellationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO);
-  tessellation.patchControlPoints = key.state.patch_size;
+  tessellation.patchControlPoints = key.state.fixed.patch_size;
   auto patches = left_open<VkPipelineTessellationDomainOriginStateCreateInfo>(
       VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_DOMAIN_ORIGIN_STATE_CREATE_INFO);
   patches.domainOrigin = VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT;
@@ -163,16 +209,16 @@ VkPipeline Pipelines::create(const Key &key) {
   auto viewports = left_open<VkPipelineViewportStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO);
   auto depth_range = left_open<VkPipelineViewportDepthClipControlCreateInfoEXT>(
       VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT);
-  depth_range.negativeOneToOne = key.state.near_is_minus_w;
+  depth_range.negativeOneToOne = key.state.fixed.near_is_minus_w;
   viewports.pNext = &depth_range;
   auto raster =
       left_open<VkPipelineRasterizationStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO);
   raster.lineWidth = 1;
-  raster.polygonMode = key.state.polygon_mode;
-  raster.depthClampEnable = key.state.depth_clamp;
+  raster.polygonMode = key.state.fixed.polygon_mode;
+  raster.depthClampEnable = key.state.fixed.depth_clamp;
   auto clip = left_open<VkPipelineRasterizationDepthClipStateCreateInfoEXT>(
       VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_DEPTH_CLIP_STATE_CREATE_INFO_EXT);
-  clip.depthClipEnable = key.state.depth_clamp == VK_FALSE ? VK_TRUE : VK_FALSE;
+  clip.depthClipEnable = key.state.fixed.depth_clamp == VK_FALSE ? VK_TRUE : VK_FALSE;
   auto provoking = left_open<VkPipelineRasterizationProvokingVertexStateCreateInfoEXT>(
       VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT);
   provoking.provokingVertexMode = VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT;
@@ -180,16 +226,16 @@ VkPipeline Pipelines::create(const Key &key) {
   raster.pNext = &clip;
   auto samples =
       left_open<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
-  samples.rasterizationSamples = key.state.samples;
-  samples.pSampleMask = &key.state.sample_mask;
-  samples.alphaToCoverageEnable = key.state.alpha_to_coverage;
+  samples.rasterizationSamples = key.state.fixed.samples;
+  samples.pSampleMask = &key.state.fixed.sample_mask;
+  samples.alphaToCoverageEnable = key.state.fixed.alpha_to_coverage;
   const auto depth =
       left_open<VkPipelineDepthStencilStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO);
   auto blend = left_open<VkPipelineColorBlendStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO);
-  blend.attachmentCount = key.color_count;
-  blend.pAttachments = key.state.blend.data();
-  blend.logicOpEnable = key.state.logic;
-  blend.logicOp = key.state.logic_op;
+  blend.attachmentCount = key.state.color_count;
+  blend.pAttachments = key.state.fixed.blend.data();
+  blend.logicOpEnable = key.state.fixed.logic;
+  blend.logicOp = key.state.fixed.logic_op;
   const VkPipelineDynamicStateCreateInfo dynamic{
       .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
       .pNext = nullptr,
@@ -215,12 +261,8 @@ VkPipeline Pipelines::create(const Key &key) {
                                           .subpass = 0,
                                           .basePipelineHandle = VK_NULL_HANDLE,
                                           .basePipelineIndex = -1};
-  const std::uint64_t begin = cpu::system_tick();
   VkPipeline pipeline = VK_NULL_HANDLE;
   const VkResult result = vkCreateGraphicsPipelines(device_.handle(), cache_, 1, &info, nullptr, &pipeline);
-  const std::uint64_t took = cpu::system_tick() - begin;
-  ticks_ += took;
-  lucent::debug("first", "{} pipeline {}", begin + took, took);
   if (result != VK_SUCCESS) {
     lucent::error("shader", "the graphics driver refused a pipeline ({})", static_cast<int>(result));
     return VK_NULL_HANDLE;
@@ -228,23 +270,21 @@ VkPipeline Pipelines::create(const Key &key) {
   return pipeline;
 }
 
-VkPipeline Pipelines::compute(const ShaderVariant &shader) {
-  const auto [at, is_new] = compute_.try_emplace(shader.module, VK_NULL_HANDLE);
-  if (is_new) {
-    const VkComputePipelineCreateInfo info{.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-                                           .pNext = nullptr,
-                                           .flags = 0,
-                                           .stage = stage_info(VK_SHADER_STAGE_COMPUTE_BIT, shader.module),
-                                           .layout = layout_.pipeline(),
-                                           .basePipelineHandle = VK_NULL_HANDLE,
-                                           .basePipelineIndex = -1};
-    const VkResult result = vkCreateComputePipelines(device_.handle(), cache_, 1, &info, nullptr, &at->second);
-    if (result != VK_SUCCESS) {
-      lucent::error("shader", "the graphics driver refused a compute pipeline ({})", static_cast<int>(result));
-      at->second = VK_NULL_HANDLE;
-    }
+VkPipeline Pipelines::create_compute(VkShaderModule shader) const {
+  const VkComputePipelineCreateInfo info{.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+                                         .pNext = nullptr,
+                                         .flags = 0,
+                                         .stage = stage_info(VK_SHADER_STAGE_COMPUTE_BIT, shader),
+                                         .layout = layout_.pipeline(),
+                                         .basePipelineHandle = VK_NULL_HANDLE,
+                                         .basePipelineIndex = -1};
+  VkPipeline pipeline = VK_NULL_HANDLE;
+  const VkResult result = vkCreateComputePipelines(device_.handle(), cache_, 1, &info, nullptr, &pipeline);
+  if (result != VK_SUCCESS) {
+    lucent::error("shader", "the graphics driver refused a compute pipeline ({})", static_cast<int>(result));
+    return VK_NULL_HANDLE;
   }
-  return at->second;
+  return pipeline;
 }
 
 } // namespace switchport::nvn
