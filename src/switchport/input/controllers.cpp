@@ -140,19 +140,23 @@ void Controllers::set_bottom_is_a(bool bottom_is_a) {
   bottom_is_a_ = bottom_is_a;
 }
 
-bool Controllers::has_console_letters() const {
+PadKind Controllers::first_kind() const {
   const std::lock_guard lock(mutex_);
   if (pads_.empty()) {
-    return false;
+    return PadKind::Other;
   }
   switch (SDL_GetGamepadType(pads_.front().gamepad.get())) {
   case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
   case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
   case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
   case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
-    return true;
+    return PadKind::Console;
+  case SDL_GAMEPAD_TYPE_PS3:
+  case SDL_GAMEPAD_TYPE_PS4:
+  case SDL_GAMEPAD_TYPE_PS5:
+    return PadKind::PlayStation;
   default:
-    return false;
+    return PadKind::Other;
   }
 }
 
