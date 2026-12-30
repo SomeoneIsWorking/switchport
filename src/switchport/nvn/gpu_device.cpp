@@ -270,9 +270,9 @@ void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish, DriverNeeds 
   vkGetPhysicalDeviceProperties2(physical_, &properties);
   limits_ = properties.properties.limits;
   constexpr std::uint32_t kAmd = 0x1002;
-  // AMD's cards keep in their cache what they read from the CPU's memory.
+  // AMD's cards keep in their cache what they read from the CPU's memory. Asked for pipelines, they do as NVIDIA's.
   rereads_shared_memory_ = properties.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
-                           properties.properties.vendorID != kAmd;
+                           (properties.properties.vendorID != kAmd || wish == ShaderUse::Pipelines);
   subgroup_size_ = vulkan11.subgroupSize;
   preserves_nan_ = floats.shaderSignedZeroInfNanPreserveFloat32 != VK_FALSE;
   const bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
