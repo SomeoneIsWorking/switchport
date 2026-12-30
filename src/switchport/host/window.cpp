@@ -44,8 +44,10 @@ public:
       throw std::runtime_error("the window cannot be opened: " + reason);
     }
     measure();
+    SDL_AddEventWatch(&Surface::notice, this);
   }
   ~Surface() override {
+    SDL_RemoveEventWatch(&Surface::notice, this);
     SDL_DestroyWindow(window_);
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
   }
@@ -72,23 +74,14 @@ public:
   }
 
   void handle(const SDL_Event &event) {
-    switch (event.type) {
-    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-    case SDL_EVENT_WINDOW_RESTORED:
-      measure();
-      break;
-    case SDL_EVENT_WINDOW_MINIMIZED:
-      size_ = Size{};
-      break;
-    case SDL_EVENT_KEY_DOWN:
-      if (!event.key.repeat && (event.key.scancode == SDL_SCANCODE_F11 ||
-                                (event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT) != 0))) {
-        set_fullscreen(!fullscreen_);
-      }
-      break;
-    default:
-      break;
+    if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+        (event.key.scancode == SDL_SCANCODE_F11 ||
+         (event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT) != 0))) {
+      set_fullscreen(!fullscreen_);
     }
+  }
+  [[nodiscard]] bool open() const {
+    return open_;
   }
 
   [[nodiscard]] bool fullscreen() const {
@@ -114,6 +107,32 @@ public:
   }
 
 private:
+  /// What happens to the window, also while another window of the program takes the events.
+  static bool SDLCALL notice(void *self, SDL_Event *event) {
+    auto &surface = *static_cast<Surface *>(self);
+    if (event->type == SDL_EVENT_QUIT) {
+      surface.open_ = false;
+    }
+    if (SDL_GetWindowFromEvent(event) != surface.window_) {
+      return true;
+    }
+    switch (event->type) {
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+      surface.open_ = false;
+      break;
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_RESTORED:
+      surface.measure();
+      break;
+    case SDL_EVENT_WINDOW_MINIMIZED:
+      surface.size_ = Size{};
+      break;
+    default:
+      break;
+    }
+    return true;
+  }
+
   void measure() {
     int width = 0;
     int height = 0;
@@ -123,6 +142,7 @@ private:
 
   bool hidden_;
   bool fullscreen_;
+  std::atomic<bool> open_ = true;
   SDL_Window *window_ = nullptr;
   std::atomic<Size> size_{};
   /// Nothing when no size is asked for.
@@ -161,16 +181,16 @@ void Window::resize(int width, int height) {
 }
 
 bool Window::update() {
-  bool open = true;
   surface_->take_wanted_size();
   SDL_Event event;
   while (SDL_PollEvent(&event)) {
-    if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-      open = false;
-    }
     surface_->handle(event);
   }
-  return open;
+  return surface_->open();
+}
+
+bool Window::open() const {
+  return surface_->open();
 }
 
 std::vector<std::string> preferred_languages() {

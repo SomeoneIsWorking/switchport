@@ -34,6 +34,8 @@ public:
 
   /// Handles what happened since the last call; false once the player closed the window.
   [[nodiscard]] bool update();
+  /// The same without handling anything, for while another window of the program is in front.
+  [[nodiscard]] bool open() const;
   [[nodiscard]] const PictureSurface &surface() const;
   /// Any thread.
   [[nodiscard]] PixelSize size() const;
