@@ -19,6 +19,7 @@ internal enum HostFeatures : uint
     TextureShadowLod = 1 << 6,
     ViewportMask = 1 << 7,
     GeometryPassthrough = 1 << 8,
+    PreservesNan = 1 << 9,
 }
 
 [Flags]
@@ -238,6 +239,7 @@ internal sealed unsafe class RequestAccessor(TranslationRequest* request) : IGpu
     public int QueryHostSubgroupSize() => request->SubgroupSize;
     public bool QueryHostSupportsFragmentShaderInterlock() => Has(HostFeatures.FragmentInterlock);
     public bool QueryHostSupportsShaderBarrierDivergence() => Has(HostFeatures.BarrierDivergence);
+    public bool QueryHostPreservesNan() => Has(HostFeatures.PreservesNan);
     public bool QueryHostSupportsShaderFloat64() => Has(HostFeatures.Float64);
     public bool QueryHostSupportsScaledVertexFormats() => Has(HostFeatures.ScaledVertexFormats);
     public bool QueryHostSupportsSnormBufferTextureFormat() => Has(HostFeatures.SnormBufferTextures);

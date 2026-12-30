@@ -78,6 +78,7 @@ enum HostFeature : std::uint32_t {
   kHostFloat64 = 4,
   kHostSnormBufferTextures = 16,
   kHostLayerFromVertex = 32,
+  kHostPreservesNan = 512,
 };
 
 constexpr std::int32_t kLocalMemory = 0x1000;
@@ -367,7 +368,8 @@ ShaderStore::translate(const ShaderCode &code, const ShaderState &state, const B
   request.workgroup = code.workgroup;
   request.shared_memory_bytes = code.shared_memory;
   request.local_memory_bytes = kLocalMemory;
-  request.host = (device_.computes_doubles() ? kHostFloat64 : 0) | kHostSnormBufferTextures | kHostLayerFromVertex;
+  request.host = (device_.computes_doubles() ? kHostFloat64 : 0) | (device_.preserves_nan() ? kHostPreservesNan : 0) |
+                 kHostSnormBufferTextures | kHostLayerFromVertex;
   request.state = state.flags;
   request.subgroup_size = static_cast<std::int32_t>(device_.subgroup_size());
   request.storage_offset_alignment = static_cast<std::int32_t>(device_.limits().minStorageBufferOffsetAlignment);

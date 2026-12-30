@@ -254,7 +254,10 @@ void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish, DriverNeeds 
   descriptor_.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT;
   VkPhysicalDeviceVulkan11Properties vulkan11{};
   vulkan11.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_PROPERTIES;
-  vulkan11.pNext = &descriptor_;
+  VkPhysicalDeviceFloatControlsProperties floats{};
+  floats.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES;
+  floats.pNext = &descriptor_;
+  vulkan11.pNext = &floats;
   VkPhysicalDeviceDriverProperties driver{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES,
                                           .pNext = &vulkan11,
                                           .driverID = VK_DRIVER_ID_MAX_ENUM,
@@ -271,6 +274,7 @@ void GpuDevice::pick_physical_device(std::optional<ShaderUse> wish, DriverNeeds 
   rereads_shared_memory_ = properties.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
                            properties.properties.vendorID != kAmd;
   subgroup_size_ = vulkan11.subgroupSize;
+  preserves_nan_ = floats.shaderSignedZeroInfNanPreserveFloat32 != VK_FALSE;
   const bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
   // A trial finds out whether a driver still fails.
   avoids_object_buffers_ = nvidia && needs != DriverNeeds::Trial;

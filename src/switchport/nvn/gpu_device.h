@@ -99,6 +99,10 @@ public:
     return marks_commands_;
   }
   /// Shaders may use numbers of 64 bits.
+  /// Shaders can ask that a number that is none stays what it is, which the console's programs count on.
+  [[nodiscard]] bool preserves_nan() const {
+    return preserves_nan_;
+  }
   [[nodiscard]] bool computes_doubles() const {
     return computes_doubles_;
   }
@@ -135,6 +139,7 @@ private:
   bool explains_faults_ = false;
   bool marks_commands_ = false;
   bool computes_doubles_ = false;
+  bool preserves_nan_ = false;
 };
 
 /// A buffer the renderer owns, with its address and, when the CPU can write it, its mapping.
