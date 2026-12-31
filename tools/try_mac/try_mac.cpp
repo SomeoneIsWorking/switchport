@@ -2,6 +2,7 @@
 // and Apple's hypervisor. Needs no game. `docs/try-mac.md` has the answers so far.
 
 #include "virtual_core.h"
+#include "vulkan_layer.h"
 
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
@@ -218,5 +219,6 @@ int main(int count, char **) {
     try_mac::try_apart("x18 for the thread itself, held", try_mac::hold_own_x18);
   }
   try_mac::try_apart("Apple's hypervisor", try_mac::try_virtual_core);
+  try_mac::try_apart("Vulkan on Metal", try_mac::show_vulkan_layer);
   return 0;
 }
