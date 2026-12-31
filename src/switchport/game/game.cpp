@@ -97,6 +97,7 @@ Game::Game(const GameOptions &options, input::ControllerSource &controllers, con
       nvn::ShaderOptions{.dump_folder = options.shader_folder,
                          .history = history(kShaderHistory),
                          .pipeline_history = history(kPipelineHistory),
+                         .foresees = options.foresees_shaders,
                          .use = options.shader_use});
   for (const std::string &place : options.watches) {
     watch(place);
