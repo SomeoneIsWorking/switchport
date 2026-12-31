@@ -31,6 +31,8 @@ struct ShaderOptions {
   history::Files history;
   /// The same for pipelines, where the graphics driver draws with them.
   history::Files pipeline_history;
+  /// Prepares what the program loads though no run drew with it yet.
+  bool foresees = true;
   /// For maintainers; without it the graphics driver decides.
   std::optional<ShaderUse> use;
 };

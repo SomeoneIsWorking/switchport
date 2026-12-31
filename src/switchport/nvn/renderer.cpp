@@ -96,15 +96,20 @@ Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
   }
 }
 
-void Renderer::remember(const history::Files &shaders, const history::Files &pipelines) {
-  if (!pipelines_) {
-    shaders_.remember(shaders, {});
-    return;
+void Renderer::remember(const history::Files &shaders, const history::Files &pipelines, bool foresees) {
+  ShaderStore::Prepared prepared;
+  if (pipelines_) {
+    pipelines_->remember(pipelines);
+    prepared = {.ready =
+                    [this](const ShaderVariant &shader) {
+                      pipelines_->ready(shader);
+                    },
+                .together =
+                    [this](const std::array<std::uint64_t, kStages> &together) {
+                      pipelines_->together(together);
+                    }};
   }
-  pipelines_->remember(pipelines);
-  shaders_.remember(shaders, [this](const ShaderVariant &shader) {
-    pipelines_->ready(shader);
-  });
+  shaders_.remember(shaders, foresees, std::move(prepared));
 }
 
 Renderer::~Renderer() {

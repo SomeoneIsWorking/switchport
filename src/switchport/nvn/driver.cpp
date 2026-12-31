@@ -34,9 +34,10 @@ public:
         const ShaderOptions &shader_options)
       : device(surface == nullptr ? std::span<const char *const>(kNoWindowExtensions) : surface->instance_extensions(),
                shader_options.use),
-        renderer(device, process.timeline()), presenter(device, renderer, surface), thread(process.timeline()) {
+        renderer(device, process.timeline()), presenter(device, renderer, process, surface),
+        thread(process.timeline()) {
     renderer.shaders().write_to(shader_options.dump_folder);
-    renderer.remember(shader_options.history, shader_options.pipeline_history);
+    renderer.remember(shader_options.history, shader_options.pipeline_history, shader_options.foresees);
     Functions functions;
     const DriverContext context{.process = process,
                                 .renderer = renderer,

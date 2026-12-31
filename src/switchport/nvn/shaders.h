@@ -122,6 +122,8 @@ struct ShaderVariant {
   ShaderState state;
   /// The same in every run; 0 where nothing is remembered.
   std::uint64_t identity = 0;
+  /// Prepared because it looked likely; nothing drew with it yet.
+  bool foreseen = false;
   std::vector<ShaderResource> resources;
   /// Bytes of the descriptor set up to the last resource.
   std::uint32_t descriptor_bytes = 0;
@@ -185,9 +187,16 @@ public:
   void write_to(std::filesystem::path folder) {
     folder_ = std::move(folder);
   }
-  /// Prepares in the background what earlier runs with this file translated, and adds what this one does.
-  /// `ready` may be empty, and is called on any thread for every translation until `stop_preparing`.
-  void remember(const history::Files &files, std::function<void(const ShaderVariant &)> ready);
+  /// Called on any thread until `stop_preparing`; both may be empty.
+  struct Prepared {
+    /// Every translation once.
+    std::function<void(const ShaderVariant &)> ready;
+    /// Shaders that will be drawn with together: the identities by stage, 0 for one that is not used.
+    std::function<void(const std::array<std::uint64_t, kStages> &)> together;
+  };
+  /// Prepares in the background what earlier runs with this file translated, and adds what this one does. With
+  /// `foresees` also what the program put together and no run drew with yet.
+  void remember(const history::Files &files, bool foresees, Prepared prepared);
   /// Prepares no more; the translations stay.
   void stop_preparing();
   ShaderStore(const ShaderStore &) = delete;
@@ -204,14 +213,28 @@ public:
   /// A translation nobody else has: `destroy` takes it back.
   [[nodiscard]] std::unique_ptr<ShaderVariant>
   translate(const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const;
+  /// The same for slots nobody bound yet: finds out what they will hold. Null when the code does not tell.
+  [[nodiscard]] std::unique_ptr<ShaderVariant>
+  foresee(const ShaderCode &code, const ShaderState &state, SlotKinds &slots) const;
   /// A compute shader of the port's own, with the bindings of the translated ones.
   [[nodiscard]] std::unique_ptr<ShaderVariant> make_compute(std::span<const std::uint32_t> words) const;
   void destroy(const ShaderVariant &variant) const;
+  /// Those a draw waited for, and the time.
   [[nodiscard]] std::uint64_t translations() const {
     return translations_;
   }
+  [[nodiscard]] std::uint64_t ticks() const {
+    return ticks_;
+  }
 
 private:
+  /// The translation without the driver's part: its code goes to `words`, which stays empty when there is none.
+  /// `is_sure` for what is bound; else nothing is logged of slots that are unknown.
+  [[nodiscard]] std::unique_ptr<ShaderVariant> read(const ShaderCode &code,
+                                                    const ShaderState &state,
+                                                    const BoundSlots &slots,
+                                                    bool is_sure,
+                                                    std::vector<std::uint32_t> &words) const;
   void write(const ShaderCode &code, std::span<const std::uint32_t> words) const;
   [[nodiscard]] VkResult
   create_object(ShaderVariant &variant, const ShaderCode &code, std::span<const std::uint32_t> words) const;
@@ -221,6 +244,7 @@ private:
   const DescriptorLayout &layout_;
   std::filesystem::path folder_;
   std::uint64_t translations_ = 0;
+  std::uint64_t ticks_ = 0;
   std::mutex mutex_;
   std::unordered_map<std::uint64_t, std::unique_ptr<ShaderCode>> codes_;
   std::vector<std::unique_ptr<ProgramInfo>> programs_;

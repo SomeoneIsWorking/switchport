@@ -169,6 +169,13 @@ public:
   [[nodiscard]] std::uint64_t image_bytes() const {
     return image_bytes_;
   }
+  /// Textures that got new texels from the program's memory, and the time in ticks.
+  [[nodiscard]] std::uint64_t uploads() const {
+    return uploads_;
+  }
+  [[nodiscard]] std::uint64_t upload_ticks() const {
+    return upload_ticks_;
+  }
 
 private:
   struct TextureKey {
@@ -223,6 +230,8 @@ private:
   std::uint64_t generation_ = 0;
   std::uint64_t next_serial_ = 1;
   std::uint64_t writes_ = 0;
+  std::uint64_t uploads_ = 0;
+  std::uint64_t upload_ticks_ = 0;
   std::vector<std::uint8_t> scratch_;
 };
 

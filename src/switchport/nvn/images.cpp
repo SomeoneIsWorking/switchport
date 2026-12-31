@@ -573,6 +573,8 @@ void ImageStore::refresh(TextureInfo &texture, Image &image) {
   }
   image.content = content;
   upload(texture, image, texels);
+  ++uploads_;
+  upload_ticks_ += cpu::system_tick() - begin;
   lucent::debug("first",
                 "{} texture {:#x} {} {}",
                 cpu::system_tick(),

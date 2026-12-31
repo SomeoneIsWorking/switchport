@@ -90,6 +90,7 @@ public:
     if (*history_ != nullptr) {
       (*history_)->reached(location);
     }
+    events_->translated(spent);
     lucent::debug("first", "{} code {} {:x} {}", system_tick(), core_->index(), location, spent.count());
   }
   void CallSVC(std::uint32_t number) override {

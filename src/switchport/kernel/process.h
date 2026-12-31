@@ -98,6 +98,10 @@ public:
 
   /// See `cpu::TranslatedCode::remember`.
   void remember_code(const history::Files &files, std::string_view key);
+  /// What the cores translated since the start, while the program waited.
+  [[nodiscard]] cpu::Translating translating() const {
+    return {.blocks = translated_blocks_, .ticks = translated_ticks_};
+  }
   /// Waits until the program ends or `stop` is called.
   /// True once the program ended; false when the time ran out first.
   bool wait(std::chrono::milliseconds timeout);
@@ -139,6 +143,7 @@ private:
   void start(std::uint64_t entry);
   void supervisor_call(cpu::Core &core, std::uint32_t number) override;
   void fault(cpu::Core &core, std::uint64_t pc, std::uint64_t address, const char *what) override;
+  void translated(std::chrono::nanoseconds spent) override;
   std::uint32_t add_host_function(std::string name, HostFunction function, bool is_watch = false);
   [[nodiscard]] std::string describe_argument(std::uint64_t value) const;
   /// The printable text at an address; empty when there is none worth showing.
@@ -168,6 +173,8 @@ private:
   std::vector<Module> modules_;
   std::vector<HostEntry> host_functions_;
   CallCounts call_counts_{kCoreCount};
+  std::atomic<std::uint64_t> translated_blocks_ = 0;
+  std::atomic<std::uint64_t> translated_ticks_ = 0;
   std::uint64_t next_stub_ = 0;
   std::uint64_t last_page_ = 0;
   std::uint64_t exception_context_ = 0;

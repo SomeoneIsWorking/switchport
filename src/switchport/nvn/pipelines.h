@@ -6,6 +6,7 @@
 #include "switchport/nvn/pipeline_key.h"
 #include "switchport/nvn/shaders.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -27,6 +28,8 @@ public:
   void remember(const history::Files &files);
   /// A shader has its identity, so what waits for it can be made. Callable from any thread.
   void ready(const ShaderVariant &shader);
+  /// See `PipelineHistory::together`.
+  void together(const std::array<std::uint64_t, kStages> &shaders);
 
   /// The shaders by `NVNshaderStage`, null for a stage that is not used.
   [[nodiscard]] VkPipeline graphics(std::span<const ShaderVariant *const> shaders,
@@ -34,9 +37,12 @@ public:
                                     std::uint32_t primitive,
                                     const FixedState &state);
   [[nodiscard]] VkPipeline compute(const ShaderVariant &shader);
-  /// Pipelines so far, and the time the renderer spent on those that were not prepared.
+  /// Pipelines so far, how many of them were not prepared, and the time the renderer spent on them.
   [[nodiscard]] std::size_t count() const {
     return made_.size();
+  }
+  [[nodiscard]] std::uint64_t waited_for() const {
+    return waited_for_;
   }
   [[nodiscard]] std::uint64_t ticks() const {
     return ticks_;
@@ -52,6 +58,7 @@ private:
   const GpuDevice &device_;
   const DescriptorLayout &layout_;
   bool sets_most_;
+  std::uint64_t waited_for_ = 0;
   std::uint64_t ticks_ = 0;
   VkPipelineCache cache_ = VK_NULL_HANDLE;
   std::unordered_map<PipelineKey, VkPipeline, PipelineKeyHash> made_;

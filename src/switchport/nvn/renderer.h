@@ -33,7 +33,7 @@ public:
     return images_;
   }
   /// Prepares in the background what earlier runs drew with, and adds what this one does. Call before the first shader.
-  void remember(const history::Files &shaders, const history::Files &pipelines);
+  void remember(const history::Files &shaders, const history::Files &pipelines, bool foresees);
   [[nodiscard]] ShaderStore &shaders() {
     return shaders_;
   }
@@ -79,18 +79,28 @@ public:
     std::uint64_t dispatches = 0;
     std::uint64_t passes_cut_by_updates = 0;
     std::uint64_t shader_translations = 0;
+    /// Spent on them, on the renderer's thread.
+    std::uint64_t shader_ticks = 0;
     std::uint64_t skipped_draws = 0;
     std::uint64_t pipelines = 0;
+    /// Those that a draw waited for.
+    std::uint64_t pipelines_late = 0;
     /// Spent making them, on the renderer's thread.
     std::uint64_t pipeline_ticks = 0;
+    std::uint64_t textures = 0;
+    std::uint64_t texture_ticks = 0;
     PoolCopy::Traffic memory;
   };
   [[nodiscard]] Counts counts() const {
     Counts counts = counts_;
     counts.shader_translations = shaders_.translations();
+    counts.shader_ticks = shaders_.ticks();
+    counts.textures = images_.uploads();
+    counts.texture_ticks = images_.upload_ticks();
     counts.memory = pools_.traffic();
     if (pipelines_) {
       counts.pipelines = pipelines_->count();
+      counts.pipelines_late = pipelines_->waited_for();
       counts.pipeline_ticks = pipelines_->ticks();
     }
     return counts;

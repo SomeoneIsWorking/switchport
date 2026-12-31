@@ -117,7 +117,13 @@ void Pipelines::remember(const history::Files &files) {
 
 void Pipelines::ready(const ShaderVariant &shader) {
   if (history_ != nullptr) {
-    history_->ready(shader.identity, shader.module);
+    history_->ready(shader.identity, shader.module, shader.output_map);
+  }
+}
+
+void Pipelines::together(const std::array<std::uint64_t, kStages> &shaders) {
+  if (history_ != nullptr) {
+    history_->together(shaders);
   }
 }
 
@@ -159,8 +165,9 @@ VkPipeline Pipelines::find(const PipelineKey &key, std::span<const ShaderVariant
   last_ = &*made_.emplace(key, prepared ? *prepared : create(key)).first;
   const std::uint64_t took = cpu::system_tick() - begin;
   ticks_ += took;
+  waited_for_ += prepared ? 0 : 1;
   lucent::debug("first", "{} {} {}", begin + took, prepared ? "prepared pipeline" : "pipeline", took);
-  if (history_ != nullptr && !prepared) {
+  if (history_ != nullptr) {
     PipelineRecord record{.state = key.state};
     bool lasting = true;
     for (std::size_t stage = 0; stage < shaders.size(); ++stage) {

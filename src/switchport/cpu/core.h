@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -39,6 +40,14 @@ public:
   virtual ~CoreEvents() = default;
   virtual void supervisor_call(Core &core, std::uint32_t number) = 0;
   virtual void fault(Core &core, std::uint64_t pc, std::uint64_t address, const char *what) = 0;
+  /// A core translated a block that it is about to run.
+  virtual void translated(std::chrono::nanoseconds spent) = 0;
+};
+
+/// Blocks that cores translated because they were about to run them, and the time in ticks.
+struct Translating {
+  std::uint64_t blocks = 0;
+  std::uint64_t ticks = 0;
 };
 
 /// Which core last read which address exclusively; shared by all cores.

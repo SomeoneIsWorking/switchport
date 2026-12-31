@@ -305,6 +305,11 @@ void Process::supervisor_call(cpu::Core &core, std::uint32_t number) {
   kernel::supervisor_call(*this, core, number);
 }
 
+void Process::translated(std::chrono::nanoseconds spent) {
+  ++translated_blocks_;
+  translated_ticks_ += static_cast<std::uint64_t>(spent.count()) * cpu::kTicksPerSecond / std::nano::den;
+}
+
 void Process::fault(cpu::Core &core, std::uint64_t pc, std::uint64_t address, const char *what) {
   const memory::Block block = memory_.query(address);
   report_fault(core,

@@ -2,6 +2,7 @@
 
 #include "switchport/nvn/pipeline_history.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -40,6 +41,10 @@ PipelineRecord record_of(std::uint64_t vertex, std::uint64_t fragment) {
   return record;
 }
 
+std::array<std::uint64_t, kStages> together_of(std::uint64_t vertex, std::uint64_t fragment) {
+  return record_of(vertex, fragment).shaders;
+}
+
 bool check(const char *what, bool right) {
   std::printf("%s: %s\n", right ? "ok" : "WRONG", what);
   return right;
@@ -55,15 +60,15 @@ bool run(const std::filesystem::path &folder) {
   bool right = true;
   {
     PipelineHistory first(files, "", create);
-    first.ready(1, shader(11));
-    first.ready(2, shader(12));
+    first.ready(1, shader(11), 0);
+    first.ready(2, shader(12), 0);
     right &= check("a first run has nothing ready", !first.take(key_of(11, 12)));
     first.add(record_of(1, 2));
     first.add(record_of(1, 3));
   }
   PipelineHistory second(files, "", create);
-  second.ready(2, shader(22));
-  second.ready(1, shader(21));
+  second.ready(2, shader(22), 0);
+  second.ready(1, shader(21), 0);
   for (int i = 0; made == 0 && i < 500; ++i) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
@@ -71,9 +76,22 @@ bool run(const std::filesystem::path &folder) {
   right &= check("once", !second.take(key_of(21, 22)));
   right &= check("one with a missing shader is not made", second.end().empty() && made == 1);
   PipelineHistory other(files, "plain", create);
-  other.ready(1, shader(21));
-  other.ready(2, shader(22));
+  other.ready(1, shader(21), 0);
+  other.ready(2, shader(22), 0);
   right &= check("another way to draw starts over", other.end().empty() && made == 1);
+  PipelineHistory third(files, "", create);
+  third.ready(1, shader(31), 0);
+  third.ready(2, shader(32), 0);
+  third.ready(4, shader(34), 0);
+  third.ready(5, shader(35), 1);
+  third.together(together_of(1, 4));
+  third.together(together_of(1, 5));
+  for (int i = 0; made < 3 && i < 500; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  right &= check("shaders no run drew with are ready for what others like them are drawn into",
+                 third.take(key_of(31, 34)).has_value());
+  right &= check("not those that write something else", !third.take(key_of(31, 35)));
   return right;
 }
 

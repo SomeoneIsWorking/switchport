@@ -99,6 +99,16 @@ void Presenter::show(TextureInfo &texture, bool upper_left) {
     swapchain_->present();
   }
   renderer_.next_frame();
+  pauses_.picture(first_time_work());
+}
+
+FirstTimeWork Presenter::first_time_work() const {
+  const Renderer::Counts counts = renderer_.counts();
+  const cpu::Translating code = process_.translating();
+  return {.shaders = {.count = counts.shader_translations, .ticks = counts.shader_ticks},
+          .pipelines = {.count = counts.pipelines_late, .ticks = counts.pipeline_ticks},
+          .textures = {.count = counts.textures, .ticks = counts.texture_ticks},
+          .code = {.count = code.blocks, .ticks = code.ticks}};
 }
 
 std::optional<Frame> Presenter::capture(std::chrono::milliseconds timeout) {

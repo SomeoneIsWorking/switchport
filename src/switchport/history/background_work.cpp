@@ -30,6 +30,14 @@ void BackgroundWork::add(std::function<void()> job) {
   more_.notify_one();
 }
 
+void BackgroundWork::add_later(std::function<void()> job) {
+  {
+    const std::lock_guard lock(mutex_);
+    later_.push_back(std::move(job));
+  }
+  more_.notify_one();
+}
+
 void BackgroundWork::end() {
   threads_.clear();
 }
@@ -38,10 +46,11 @@ void BackgroundWork::work(const std::stop_token &stop) {
   SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
   std::unique_lock lock(mutex_);
   while (more_.wait(lock, stop, [this] {
-    return !jobs_.empty();
+    return !jobs_.empty() || !later_.empty();
   }) && !stop.stop_requested()) {
-    const std::function<void()> job = std::move(jobs_.front());
-    jobs_.pop_front();
+    auto &from = jobs_.empty() ? later_ : jobs_;
+    const std::function<void()> job = std::move(from.front());
+    from.pop_front();
     lock.unlock();
     job();
     lock.lock();

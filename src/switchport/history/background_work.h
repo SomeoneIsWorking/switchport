@@ -20,6 +20,8 @@ public:
   BackgroundWork &operator=(const BackgroundWork &) = delete;
 
   void add(std::function<void()> job);
+  /// Runs after everything that `add` gave, for what may turn out not to be needed.
+  void add_later(std::function<void()> job);
   /// Waits for the jobs at work and drops the others. What is added later never runs.
   void end();
 
@@ -29,6 +31,7 @@ private:
   std::mutex mutex_;
   std::condition_variable_any more_;
   std::deque<std::function<void()>> jobs_;
+  std::deque<std::function<void()>> later_;
   /// The last member: the threads use the others.
   std::vector<std::jthread> threads_;
 };

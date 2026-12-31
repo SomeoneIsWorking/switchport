@@ -6,8 +6,12 @@
 
 namespace switchport::nvn {
 
+bool PipelineState::operator==(const PipelineState &other) const {
+  return std::memcmp(this, &other, sizeof(*this)) == 0;
+}
+
 bool PipelineKey::operator==(const PipelineKey &other) const {
-  return shaders == other.shaders && std::memcmp(&state, &other.state, sizeof(state)) == 0;
+  return shaders == other.shaders && state == other.state;
 }
 
 std::size_t PipelineKeyHash::operator()(const PipelineKey &key) const {

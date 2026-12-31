@@ -266,15 +266,25 @@ void ShaderStore::stop_preparing() {
   }
 }
 
-void ShaderStore::remember(const history::Files &files, std::function<void(const ShaderVariant &)> ready) {
-  if (!files.own.empty()) {
-    history_ = std::make_unique<ShaderHistory>(
-        files,
-        [this](const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) {
-          return translate(code, state, slots);
-        },
-        std::move(ready));
+void ShaderStore::remember(const history::Files &files, bool foresees, Prepared prepared) {
+  if (files.own.empty()) {
+    return;
   }
+  ShaderHistory::Calls calls{
+      .translate =
+          [this](const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) {
+            return translate(code, state, slots);
+          },
+      .foresee = {},
+      .ready = std::move(prepared.ready),
+      .together = std::move(prepared.together),
+  };
+  if (foresees) {
+    calls.foresee = [this](const ShaderCode &code, const ShaderState &state, SlotKinds &slots) {
+      return foresee(code, state, slots);
+    };
+  }
+  history_ = std::make_unique<ShaderHistory>(files, std::move(calls));
 }
 
 ShaderCode *ShaderStore::intern(const std::uint8_t *control, const std::uint8_t *code) {
@@ -316,6 +326,9 @@ const ProgramInfo *ShaderStore::add_program(const ProgramInfo &program) {
       return each.get();
     }
   }
+  if (history_ != nullptr) {
+    history_->joined(program);
+  }
   return programs_.emplace_back(std::make_unique<ProgramInfo>(program)).get();
 }
 
@@ -341,30 +354,77 @@ const ShaderVariant *ShaderStore::find(ShaderCode &code, const ShaderState &stat
     return kind == kSamplerNone ||
            (kind == resource.bound_kind && (!image || resource.bound_format == slots.image_format(slot)));
   };
-  const auto known = [&]() -> const ShaderVariant * {
+  const auto known = [&]() -> ShaderVariant * {
     const auto found = std::ranges::find_if(code.variants, [&](const auto &variant) {
       return variant->state == wanted && std::ranges::all_of(variant->resources, fits);
     });
     return found == code.variants.end() ? nullptr : found->get();
   };
-  const ShaderVariant *variant = known();
+  ShaderVariant *variant = known();
   if (variant == nullptr && history_ != nullptr) {
     std::ranges::move(history_->take(code.hash), std::back_inserter(code.variants));
     variant = known();
   }
   if (variant == nullptr) {
     ++translations_;
-    ShaderVariant &made = *code.variants.emplace_back(translate(code, wanted, slots));
+    const std::uint64_t begin = cpu::system_tick();
+    variant = code.variants.emplace_back(translate(code, wanted, slots)).get();
+    ticks_ += cpu::system_tick() - begin;
     if (history_ != nullptr) {
-      history_->add(code, made, SlotKinds(slots));
+      history_->add(code, *variant, SlotKinds(slots));
     }
-    variant = &made;
+  } else if (variant->foreseen) {
+    history_->add(code, *variant, SlotKinds(slots));
   }
   return variant->usable() ? variant : nullptr;
 }
 
 std::unique_ptr<ShaderVariant>
 ShaderStore::translate(const ShaderCode &code, const ShaderState &state, const BoundSlots &slots) const {
+  std::vector<std::uint32_t> words;
+  const std::uint64_t begin = cpu::system_tick();
+  auto variant = read(code, state, slots, true, words);
+  const std::uint64_t translated = cpu::system_tick();
+  if (!words.empty()) {
+    write(code, words);
+    create(*variant, code, words);
+    lucent::debug("first",
+                  "{} shader {} {:016x} {} {}",
+                  cpu::system_tick(),
+                  static_cast<int>(code.stage),
+                  code.hash,
+                  translated - begin,
+                  cpu::system_tick() - translated);
+  }
+  return variant;
+}
+
+std::unique_ptr<ShaderVariant>
+ShaderStore::foresee(const ShaderCode &code, const ShaderState &state, SlotKinds &slots) const {
+  const ShaderState wanted = relevant(code, state);
+  std::vector<std::uint32_t> words;
+  const auto unsure = read(code, wanted, slots, false, words);
+  const bool has_images = std::ranges::any_of(unsure->resources, [](const ShaderResource &resource) {
+    return resource.kind == ResourceKind::Image && resource.bound_slot;
+  });
+  // The format of an image is nowhere in the code.
+  if (words.empty() || has_images) {
+    return nullptr;
+  }
+  slots = ShaderForesight::slots(unsure->resources);
+  words.clear();
+  auto variant = read(code, wanted, slots, false, words);
+  if (!words.empty()) {
+    create(*variant, code, words);
+  }
+  return variant;
+}
+
+std::unique_ptr<ShaderVariant> ShaderStore::read(const ShaderCode &code,
+                                                 const ShaderState &state,
+                                                 const BoundSlots &slots,
+                                                 bool is_sure,
+                                                 std::vector<std::uint32_t> &words) const {
   auto variant = std::make_unique<ShaderVariant>();
   variant->state = state;
   TranslationRequest request{};
@@ -396,9 +456,7 @@ ShaderStore::translate(const ShaderCode &code, const ShaderState &state, const B
     request.images.at(slot) = slots.image_kind(slot);
     request.image_formats.at(slot) = slots.image_format(slot);
   }
-  const std::uint64_t begin = cpu::system_tick();
   TranslationResult *result = sps_translate(&request);
-  const std::uint64_t translated = cpu::system_tick();
   if (result == nullptr) {
     std::array<char, 4096> text{};
     const int length =
@@ -410,7 +468,7 @@ ShaderStore::translate(const ShaderCode &code, const ShaderState &state, const B
                   std::string_view(text.data(), static_cast<std::size_t>(length)));
     return variant;
   }
-  if (*result->messages != '\0') {
+  if (is_sure && *result->messages != '\0') {
     lucent::info("shader", "{:016x} (stage {}): {}", code.hash, static_cast<int>(code.stage), result->messages);
   }
   for (const TranslatedBinding &binding :
@@ -444,16 +502,8 @@ ShaderStore::translate(const ShaderCode &code, const ShaderState &state, const B
     variant->resources.push_back(resource);
   }
   variant->output_map = static_cast<std::uint32_t>(result->fragment_output_map);
-  variant->changes_coverage = changes_coverage({result->code, static_cast<std::size_t>(result->code_words)});
-  write(code, {result->code, static_cast<std::size_t>(result->code_words)});
-  create(*variant, code, {result->code, static_cast<std::size_t>(result->code_words)});
-  lucent::debug("first",
-                "{} shader {} {:016x} {} {}",
-                cpu::system_tick(),
-                static_cast<int>(code.stage),
-                code.hash,
-                translated - begin,
-                cpu::system_tick() - translated);
+  words.assign(result->code, result->code + result->code_words);
+  variant->changes_coverage = changes_coverage(words);
   sps_free(result);
   return variant;
 }

@@ -17,6 +17,7 @@ struct PipelineState {
   VkFormat stencil = VK_FORMAT_UNDEFINED;
   VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
   FixedState fixed;
+  bool operator==(const PipelineState &other) const;
 };
 static_assert(std::has_unique_object_representations_v<PipelineState>, "it is compared, hashed and kept as bytes");
 

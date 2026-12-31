@@ -1,6 +1,8 @@
 #pragma once
 
+#include "switchport/kernel/process.h"
 #include "switchport/nvn/frame.h"
+#include "switchport/nvn/pause_log.h"
 #include "switchport/nvn/renderer.h"
 #include "switchport/nvn/swapchain.h"
 
@@ -17,8 +19,12 @@ namespace switchport::nvn {
 class Presenter {
 public:
   /// `surface` is where pictures are shown, if anywhere.
-  Presenter(const GpuDevice &device, Renderer &renderer, const host::PictureSurface *surface)
-      : renderer_(renderer), swapchain_(surface == nullptr ? nullptr : std::make_unique<Swapchain>(device, *surface)) {}
+  Presenter(const GpuDevice &device,
+            Renderer &renderer,
+            const kernel::Process &process,
+            const host::PictureSurface *surface)
+      : renderer_(renderer), process_(process),
+        swapchain_(surface == nullptr ? nullptr : std::make_unique<Swapchain>(device, *surface)) {}
 
   using Clock = std::chrono::steady_clock;
   /// The program presented texture `index`; it stays on screen for `interval` refreshes at least.
@@ -43,8 +49,11 @@ private:
   };
 
   void record_capture(TextureInfo &texture, bool upper_left);
+  [[nodiscard]] FirstTimeWork first_time_work() const;
 
   Renderer &renderer_;
+  const kernel::Process &process_;
+  PauseLog pauses_;
   std::unique_ptr<Swapchain> swapchain_;
   mutable std::mutex schedule_mutex_;
   std::deque<Showing> shown_;

@@ -158,7 +158,7 @@ target_compile_definitions(switchport_shared_images_test PRIVATE VK_NO_PROTOTYPE
 target_link_libraries(switchport_shared_images_test PRIVATE switchport)
 add_test(NAME switchport_shared_images_test COMMAND switchport_shared_images_test)
 
-foreach(tool replay_translation merge_history try_card)
+foreach(tool replay_translation merge_history try_card try_foresight)
   add_executable(switchport_${tool} EXCLUDE_FROM_ALL tools/${tool}.cpp)
   target_compile_options(switchport_${tool} PRIVATE -Wall -Wextra -Wpedantic -Werror)
   target_link_libraries(switchport_${tool} PRIVATE switchport)

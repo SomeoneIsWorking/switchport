@@ -70,6 +70,15 @@ history::Record with_code(RecordHeader header, const ShaderCode &code) {
   return record;
 }
 
+ShaderState state_of(const RecordHeader &header) {
+  return {.attributes = header.attributes,
+          .outputs = header.outputs,
+          .flags = header.flags,
+          .topology = static_cast<std::uint8_t>(header.topology),
+          .point_size = header.point_size,
+          .unwritten = header.unwritten};
+}
+
 RecordedShader read_shader(const RecordHeader &header, std::span<const std::uint8_t> record) {
   const auto code = record.subspan(sizeof(header), header.code_bytes);
   const auto constants = record.subspan(sizeof(header) + header.code_bytes, header.constant_bytes);
@@ -80,16 +89,29 @@ RecordedShader read_shader(const RecordHeader &header, std::span<const std::uint
   shader.code.constants.assign(constants.begin(), constants.end());
   shader.code.workgroup = header.workgroup;
   shader.code.shared_memory = header.shared_memory;
-  shader.state.attributes = header.attributes;
-  shader.state.outputs = header.outputs;
-  shader.state.flags = header.flags;
-  shader.state.topology = static_cast<std::uint8_t>(header.topology);
-  shader.state.point_size = header.point_size;
-  shader.state.unwritten = header.unwritten;
+  shader.state = state_of(header);
   shader.slots.textures = header.textures;
   shader.slots.images = header.images;
   shader.slots.image_formats = header.image_formats;
   return shader;
+}
+
+RecordHeader header_of(const ShaderCode &code, const ShaderVariant &variant, const SlotKinds &slots) {
+  return {.hash = code.hash,
+          .stage = static_cast<std::uint32_t>(code.stage),
+          .code_bytes = static_cast<std::uint32_t>(code.code.size()),
+          .constant_bytes = static_cast<std::uint32_t>(code.constants.size()),
+          .shared_memory = code.shared_memory,
+          .workgroup = code.workgroup,
+          .flags = variant.state.flags,
+          .unwritten = variant.state.unwritten,
+          .attributes = variant.state.attributes,
+          .outputs = variant.state.outputs,
+          .topology = variant.state.topology,
+          .point_size = variant.state.point_size,
+          .textures = slots.textures,
+          .images = slots.images,
+          .image_formats = slots.image_formats};
 }
 
 /// The same for translations that `ShaderStore::find` takes for one another.
@@ -140,12 +162,13 @@ std::vector<RecordedShader> read_shaders(const std::filesystem::path &file) {
   return shaders;
 }
 
-ShaderHistory::ShaderHistory(const history::Files &files, Translate translate, Ready ready)
-    : file_(files.own, kFormat), translate_(std::move(translate)), ready_(std::move(ready)) {
+ShaderHistory::ShaderHistory(const history::Files &files, Calls calls)
+    : file_(files.own, kFormat), calls_(std::move(calls)) {
   std::vector<history::Record> jobs;
   for (history::Record &record : file_.take_records()) {
     if (const auto header = read_header(record)) {
       written_.insert(header->identity);
+      known_[header->hash].push_back({.identity = header->identity, .state = state_of(*header)});
       jobs.push_back(std::move(record));
     }
   }
@@ -153,6 +176,7 @@ ShaderHistory::ShaderHistory(const history::Files &files, Translate translate, R
   if (auto shipped = history::read_records(files.shipped); shipped && shipped->key == history::hash_key(kFormat)) {
     for (history::Record &record : shipped->records) {
       if (const auto header = read_header(record); header && !written_.contains(header->identity)) {
+        known_[header->hash].push_back({.identity = header->identity, .state = state_of(*header)});
         shipped_[header->hash].push_back(std::move(record));
         ++shipped_shaders;
       }
@@ -173,6 +197,9 @@ void ShaderHistory::loaded(const ShaderCode &code) {
   std::vector<history::Record> records;
   {
     const std::lock_guard lock(mutex_);
+    if (const auto known = known_.find(code.hash); known != known_.end()) {
+      foresight_.learn(code, known->second.front().state);
+    }
     const auto found = shipped_.find(code.hash);
     if (found == shipped_.end()) {
       return;
@@ -198,13 +225,82 @@ void ShaderHistory::prepare(const history::Record &record, const ShaderCode *loa
   if (loaded != nullptr) {
     write(header->identity, with_code(*header, code));
   }
-  auto variant = translate_(code, shader.state, shader.slots);
+  auto variant = calls_.translate(code, shader.state, shader.slots);
   variant->identity = header->identity;
-  if (ready_) {
-    ready_(*variant);
+  if (calls_.ready) {
+    calls_.ready(*variant);
   }
   const std::lock_guard lock(mutex_);
   prepared_[header->hash].push_back(std::move(variant));
+}
+
+void ShaderHistory::joined(const ProgramInfo &program) {
+  if (calls_.foresee) {
+    work_.add_later([this, program] {
+      foresee(program);
+    });
+  }
+}
+
+void ShaderHistory::foresee(const ProgramInfo &program) {
+  std::array<std::uint64_t, kStages> identities{};
+  for (std::size_t stage = 0; stage < kStages; ++stage) {
+    if (const ShaderCode *code = program.stages.at(stage); code != nullptr) {
+      identities.at(stage) = foresee(*code, stage_after(program.stages, code->stage));
+      if (identities.at(stage) == 0) {
+        return;
+      }
+    }
+  }
+  if (calls_.together) {
+    calls_.together(identities);
+  }
+}
+
+std::uint64_t ShaderHistory::foresee(const ShaderCode &code, const ShaderCode *next) {
+  const ShaderState state = foresight_.state(code, next);
+  std::promise<std::uint64_t> made;
+  std::shared_future<std::uint64_t> other;
+  {
+    const std::lock_guard lock(mutex_);
+    if (const auto known = known_.find(code.hash); known != known_.end()) {
+      const auto same = std::ranges::find_if(known->second, [&](const Known &each) {
+        return code.stage == NVN_SHADER_STAGE_FRAGMENT || code.stage == NVN_SHADER_STAGE_COMPUTE ||
+               each.state.unwritten == state.unwritten;
+      });
+      if (same != known->second.end()) {
+        return same->identity;
+      }
+    }
+    const auto [at, is_new] = foreseen_.try_emplace({code.hash, state.unwritten});
+    if (is_new) {
+      at->second = made.get_future().share();
+    } else {
+      other = at->second;
+    }
+  }
+  if (other.valid()) {
+    // Another thread is at it, so this ends.
+    return other.get();
+  }
+  SlotKinds slots;
+  auto variant = calls_.foresee(code, state, slots);
+  if (variant == nullptr || !variant->usable()) {
+    made.set_value(0);
+    return 0;
+  }
+  const std::uint64_t identity = identity_of(header_of(code, *variant, slots), *variant);
+  variant->identity = identity;
+  variant->foreseen = true;
+  if (calls_.ready) {
+    calls_.ready(*variant);
+  }
+  {
+    const std::lock_guard lock(mutex_);
+    prepared_[code.hash].push_back(std::move(variant));
+  }
+  made.set_value(identity);
+  return identity;
 }
 
 ShaderHistory::Variants ShaderHistory::take(std::uint64_t hash) {
@@ -214,25 +310,17 @@ ShaderHistory::Variants ShaderHistory::take(std::uint64_t hash) {
 }
 
 void ShaderHistory::add(const ShaderCode &code, ShaderVariant &variant, const SlotKinds &slots) {
-  RecordHeader header{.hash = code.hash,
-                      .stage = static_cast<std::uint32_t>(code.stage),
-                      .code_bytes = static_cast<std::uint32_t>(code.code.size()),
-                      .constant_bytes = static_cast<std::uint32_t>(code.constants.size()),
-                      .shared_memory = code.shared_memory,
-                      .workgroup = code.workgroup,
-                      .flags = variant.state.flags,
-                      .unwritten = variant.state.unwritten,
-                      .attributes = variant.state.attributes,
-                      .outputs = variant.state.outputs,
-                      .topology = variant.state.topology,
-                      .point_size = variant.state.point_size,
-                      .textures = slots.textures,
-                      .images = slots.images,
-                      .image_formats = slots.image_formats};
+  RecordHeader header = header_of(code, variant, slots);
   header.identity = identity_of(header, variant);
   variant.identity = header.identity;
-  if (ready_) {
-    ready_(variant);
+  variant.foreseen = false;
+  if (calls_.ready) {
+    calls_.ready(variant);
+  }
+  {
+    const std::lock_guard lock(mutex_);
+    known_[code.hash].push_back({.identity = header.identity, .state = variant.state});
+    foresight_.learn(code, variant.state);
   }
   write(header.identity, with_code(header, code));
 }
