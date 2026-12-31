@@ -23,6 +23,7 @@ Dependencies point down this list: a module uses only those below it.
 | `tools/replay_translation.cpp` | Maintainer tool: a recorded run's translation without the game | `--help` |
 | `tests` | Tests of single parts with made-up data: the target `switchport_tests`, then `ctest` or the program itself | |
 | `tools/try_card.cpp` | Maintainer tool: the graphics card tried in every way the renderer uses one, without a game | `nvn/card_report.h` |
+| `tools/try_mac/` | Maintainer tool with a build of its own: what a Mac lets a program's ARM64 code do, `docs/try-mac.md` | nothing of switchport |
 | `android/card-trial` | The same report as an Android app, built by `tools/build_card_trial.py` | `--help`, [nvn.md](nvn.md) |
 | `tools/check_sound.py` | Maintainer tool: silence, gaps and clipping in a recorded run | `--help` |
 | `tools/merge_history.cpp` | Maintainer tool: the lists a port brings, from the history folders of runs | `--help` |
