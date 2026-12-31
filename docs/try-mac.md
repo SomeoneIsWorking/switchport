@@ -10,3 +10,4 @@ right to use Apple's hypervisor (`hypervisor.entitlements`).
 | code written while running | loaded programs and translated code both need it |
 | x18 over five seconds, as it is and with `os_set_custom_x18_abi_enabled` | programs use it as an ordinary register, macOS keeps it for itself; since macOS 26.4 a thread can ask for it |
 | a virtual processor of Apple's hypervisor with 4 KB pages | there a program has its own addresses, page size and registers; what a system call to the host costs decides whether it is fast enough |
+| the same memory at the same addresses on both sides, exclusive access between them, a function of this program run inside | the port reads a program's memory where the program has it, and the functions a game calls most have to run without leaving the virtual machine |

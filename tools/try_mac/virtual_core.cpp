@@ -1,6 +1,5 @@
 #include "virtual_core.h"
-
-#include <Hypervisor/Hypervisor.h>
+#include "virtual_machine.h"
 
 #include <array>
 #include <chrono>
@@ -42,46 +41,10 @@ constexpr std::size_t kVectorPage = 0x5000;
 constexpr std::size_t kCodePage = 0x6000;
 constexpr std::size_t kDataPage = 0x7000;
 
-constexpr std::uint64_t kTable = 3;
-constexpr std::uint64_t kPageBase = 3 | 3U << 8U | 1U << 10U; // valid, inner shareable, accessed
-constexpr std::uint64_t kNoUserExecute = std::uint64_t{1} << 54U;
-constexpr std::uint64_t kNoKernelExecute = std::uint64_t{1} << 53U;
-constexpr std::uint64_t kKernelCode = kPageBase | 0x80U | kNoUserExecute;
-constexpr std::uint64_t kUserCode = kPageBase | 0xC0U | kNoKernelExecute;
-constexpr std::uint64_t kUserData = kPageBase | 0x40U | kNoUserExecute | kNoKernelExecute;
-
-constexpr std::uint32_t kCallHost = 0xD4000002; // hvc #0
-constexpr std::uint32_t kReturn = 0xD69F03E0;   // eret
-
-constexpr std::uint32_t kClassSupervisorCall = 0x15;
-constexpr std::uint32_t kClassHostCall = 0x16;
-constexpr std::uint32_t kClassInstructionAbort = 0x20;
-constexpr std::uint32_t kClassDataAbort = 0x24;
-
-void require(hv_return_t result, const char *what) {
-  if (result != HV_SUCCESS) {
-    std::array<char, 96> text{};
-    std::snprintf(text.data(), text.size(), "%s: %#x", what, static_cast<unsigned>(result));
-    throw std::runtime_error(text.data());
-  }
-}
-
 struct Freed {
   void operator()(std::byte *memory) const {
     std::free(memory);
   }
-};
-
-class Machine {
-public:
-  Machine() {
-    require(hv_vm_create(nullptr), "hv_vm_create");
-  }
-  ~Machine() {
-    hv_vm_destroy();
-  }
-  Machine(const Machine &) = delete;
-  Machine &operator=(const Machine &) = delete;
 };
 
 /// The guest's memory with its page tables and code.
@@ -135,85 +98,6 @@ private:
   std::unique_ptr<std::byte, Freed> bytes_;
 };
 
-/// Why the program stopped: its own exception, seen from the privileged side.
-struct Stop {
-  std::uint32_t exception;
-  std::uint32_t detail;
-  std::uint64_t address;
-};
-
-class VirtualCore {
-public:
-  VirtualCore() {
-    require(hv_vcpu_create(&core_, &exit_, nullptr), "hv_vcpu_create");
-    set(HV_SYS_REG_VBAR_EL1, kVectors);
-    set(HV_SYS_REG_TTBR0_EL1, kPhysical + kLevel1);
-    set(HV_SYS_REG_MAIR_EL1, 0xFF);
-    // 39-bit addresses in 4 KB pages, the upper half unused; the values Ryujinx uses (MIT).
-    set(HV_SYS_REG_TCR_EL1, 0x00000011B5193519 | 1U << 23U);
-    set(HV_SYS_REG_SCTLR_EL1, 0x0000000034D5D925);
-    set(HV_SYS_REG_CPACR_EL1, 3U << 20U);
-    set(HV_SYS_REG_SPSR_EL1, 0);
-    require(hv_vcpu_set_reg(core_, HV_REG_CPSR, 0x3C5), "cpsr");
-    require(hv_vcpu_set_vtimer_mask(core_, true), "vtimer");
-  }
-  ~VirtualCore() {
-    hv_vcpu_destroy(core_);
-  }
-  VirtualCore(const VirtualCore &) = delete;
-  VirtualCore &operator=(const VirtualCore &) = delete;
-
-  /// Enters the program at an address.
-  Stop start(std::uint64_t address) {
-    set(HV_SYS_REG_ELR_EL1, address);
-    require(hv_vcpu_set_reg(core_, HV_REG_PC, kEnter), "pc");
-    return resume();
-  }
-  Stop resume() {
-    do {
-      require(hv_vcpu_run(core_), "hv_vcpu_run");
-    } while (exit_->reason == HV_EXIT_REASON_CANCELED || exit_->reason == HV_EXIT_REASON_VTIMER_ACTIVATED);
-    const auto host = static_cast<std::uint32_t>(exit_->exception.syndrome >> 26U);
-    if (exit_->reason != HV_EXIT_REASON_EXCEPTION || host != kClassHostCall) {
-      std::printf("  unexpected stop: reason %u class %#x address %#llx pc %#llx\n",
-                  exit_->reason,
-                  host,
-                  exit_->exception.virtual_address,
-                  reg(HV_REG_PC));
-      throw std::runtime_error("the program did not come back through its vectors");
-    }
-    const std::uint64_t syndrome = get(HV_SYS_REG_ESR_EL1);
-    return {static_cast<std::uint32_t>(syndrome >> 26U & 0x3FU),
-            static_cast<std::uint32_t>(syndrome & 0xFFFFU),
-            get(HV_SYS_REG_FAR_EL1)};
-  }
-  [[nodiscard]] unsigned long long reg(hv_reg_t name) const {
-    std::uint64_t value = 0;
-    require(hv_vcpu_get_reg(core_, name, &value), "hv_vcpu_get_reg");
-    return value;
-  }
-  void set_reg(hv_reg_t name, std::uint64_t value) {
-    require(hv_vcpu_set_reg(core_, name, value), "hv_vcpu_set_reg");
-  }
-
-private:
-  void set(hv_sys_reg_t name, std::uint64_t value) {
-    require(hv_vcpu_set_sys_reg(core_, name, value), "hv_vcpu_set_sys_reg");
-  }
-  [[nodiscard]] std::uint64_t get(hv_sys_reg_t name) const {
-    std::uint64_t value = 0;
-    require(hv_vcpu_get_sys_reg(core_, name, &value), "hv_vcpu_get_sys_reg");
-    return value;
-  }
-
-  hv_vcpu_t core_ = 0;
-  hv_vcpu_exit_t *exit_ = nullptr;
-};
-
-void check(bool holds, const char *what) {
-  std::printf("%s: %s\n", holds ? "holds" : "FAILS", what);
-}
-
 void measure_calls(VirtualCore &core) {
   constexpr int kCalls = 200'000;
   const auto before = std::chrono::steady_clock::now();
@@ -230,7 +114,7 @@ void try_virtual_core() {
   try {
     const Machine machine;
     const Memory memory;
-    VirtualCore core;
+    VirtualCore core({.vectors = kVectors, .enter = kEnter, .tables = kPhysical + kLevel1});
     Stop stop = core.start(kProgram);
     if (stop.exception == kClassInstructionAbort) {
       std::printf("  the program's page was not reachable: detail %#x\n", stop.detail);

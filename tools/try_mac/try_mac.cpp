@@ -1,6 +1,7 @@
 // Tells what a Mac lets a console's ARM64 code do when it runs as it is: free addresses, x18, code made while running,
 // and Apple's hypervisor. Needs no game. `docs/try-mac.md` has the answers so far.
 
+#include "shared_space.h"
 #include "virtual_core.h"
 #include "vulkan_layer.h"
 
@@ -219,6 +220,7 @@ int main(int count, char **) {
     try_mac::try_apart("x18 for the thread itself, held", try_mac::hold_own_x18);
   }
   try_mac::try_apart("Apple's hypervisor", try_mac::try_virtual_core);
+  try_mac::try_apart("The same memory inside and outside of it", try_mac::try_shared_space);
   try_mac::try_apart("Vulkan on Metal", try_mac::show_vulkan_layer);
   return 0;
 }
