@@ -9,6 +9,7 @@
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <array>
@@ -139,25 +140,60 @@ Kept hold_x18(std::uint64_t ticks) {
   return kept;
 }
 
-void try_x18() {
+std::uint64_t five_seconds() {
   std::uint64_t frequency = 0;
   asm volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
-  const std::uint64_t ticks = frequency * 5;
-  Kept kept = hold_x18(ticks);
-  std::printf("x18 as every program has it: lost %llu times in 5 s, last to %#llx\n",
+  return frequency * 5;
+}
+
+void show_kept(const Kept &kept) {
+  std::printf("  lost %llu times in 5 s, last to %#llx\n",
               static_cast<unsigned long long>(kept.lost),
               static_cast<unsigned long long>(kept.last));
-  const auto set_own = reinterpret_cast<void (*)(bool)>(dlsym(RTLD_DEFAULT, "os_set_custom_x18_abi_enabled"));
-  if (set_own == nullptr) {
-    std::printf("x18 for the thread itself: this macOS has no such call\n");
-    return;
-  }
+}
+
+using SetOwnX18 = void (*)(bool);
+
+SetOwnX18 find_set_own_x18() {
+  return reinterpret_cast<SetOwnX18>(dlsym(RTLD_DEFAULT, "os_set_custom_x18_abi_enabled"));
+}
+
+void hold_borrowed_x18() {
+  show_kept(hold_x18(five_seconds()));
+}
+
+void switch_x18() {
+  const SetOwnX18 set_own = find_set_own_x18();
   set_own(true);
-  kept = hold_x18(ticks);
   set_own(false);
-  std::printf("x18 for the thread itself: lost %llu times in 5 s, last to %#llx\n",
-              static_cast<unsigned long long>(kept.lost),
-              static_cast<unsigned long long>(kept.last));
+}
+
+void hold_own_x18() {
+  const SetOwnX18 set_own = find_set_own_x18();
+  const std::uint64_t ticks = five_seconds();
+  set_own(true);
+  const Kept kept = hold_x18(ticks);
+  set_own(false);
+  show_kept(kept);
+}
+
+/// Runs a trial in a process of its own, so that one macOS ends does not end the others.
+void try_apart(const char *name, void (*trial)()) {
+  std::printf("%s:\n", name);
+  std::fflush(stdout);
+  const pid_t child = fork();
+  if (child == 0) {
+    trial();
+    std::fflush(stdout);
+    _exit(0);
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  if (WIFSIGNALED(status)) {
+    std::printf("  ended by signal %d, %s\n", WTERMSIG(status), strsignal(WTERMSIG(status)));
+  } else {
+    std::printf("  done\n");
+  }
 }
 
 } // namespace
@@ -174,7 +210,13 @@ int main(int count, char **) {
   try_mac::show_taken();
   try_mac::try_places();
   try_mac::try_written_code();
-  try_mac::try_x18();
-  try_mac::try_virtual_core();
+  try_mac::try_apart("x18 as every program has it", try_mac::hold_borrowed_x18);
+  if (try_mac::find_set_own_x18() == nullptr) {
+    std::puts("x18 for the thread itself: this macOS has no such call");
+  } else {
+    try_mac::try_apart("x18 for the thread itself, switched on and off", try_mac::switch_x18);
+    try_mac::try_apart("x18 for the thread itself, held", try_mac::hold_own_x18);
+  }
+  try_mac::try_apart("Apple's hypervisor", try_mac::try_virtual_core);
   return 0;
 }
