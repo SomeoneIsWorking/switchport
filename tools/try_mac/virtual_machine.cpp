@@ -56,6 +56,8 @@ VirtualCore::~VirtualCore() {
 }
 
 Stop VirtualCore::start(std::uint64_t address) {
+  // It may have been stopped inside the program.
+  set_reg(HV_REG_CPSR, 0x3C5);
   set(HV_SYS_REG_ELR_EL1, address);
   require(hv_vcpu_set_reg(core_, HV_REG_PC, enter_), "pc");
   return resume();
@@ -64,8 +66,17 @@ Stop VirtualCore::start(std::uint64_t address) {
 Stop VirtualCore::resume() {
   do {
     require(hv_vcpu_run(core_), "hv_vcpu_run");
-  } while (exit_->reason == HV_EXIT_REASON_CANCELED || exit_->reason == HV_EXIT_REASON_VTIMER_ACTIVATED);
+  } while (exit_->reason == HV_EXIT_REASON_VTIMER_ACTIVATED);
+  if (exit_->reason == HV_EXIT_REASON_CANCELED) {
+    return {.by = Stop::By::Request, .exception = 0, .detail = 0, .address = reg(HV_REG_PC)};
+  }
   const auto host = static_cast<std::uint32_t>(exit_->exception.syndrome >> 26U);
+  if (exit_->reason == HV_EXIT_REASON_EXCEPTION && (host == kClassDataAbort || host == kClassInstructionAbort)) {
+    return {.by = Stop::By::Machine,
+            .exception = host,
+            .detail = static_cast<std::uint32_t>(exit_->exception.syndrome & 0xFFFFU),
+            .address = exit_->exception.virtual_address};
+  }
   if (exit_->reason != HV_EXIT_REASON_EXCEPTION || host != kClassHostCall) {
     std::printf("  unexpected stop: reason %u class %#x address %#llx pc %#llx\n",
                 exit_->reason,
@@ -75,9 +86,14 @@ Stop VirtualCore::resume() {
     throw std::runtime_error("the program did not come back through its vectors");
   }
   const std::uint64_t syndrome = get(HV_SYS_REG_ESR_EL1);
-  return {static_cast<std::uint32_t>(syndrome >> 26U & 0x3FU),
-          static_cast<std::uint32_t>(syndrome & 0xFFFFU),
-          get(HV_SYS_REG_FAR_EL1)};
+  return {.by = Stop::By::Vectors,
+          .exception = static_cast<std::uint32_t>(syndrome >> 26U & 0x3FU),
+          .detail = static_cast<std::uint32_t>(syndrome & 0xFFFFU),
+          .address = get(HV_SYS_REG_FAR_EL1)};
+}
+
+void VirtualCore::interrupt() {
+  require(hv_vcpus_exit(&core_, 1), "hv_vcpus_exit");
 }
 
 unsigned long long VirtualCore::reg(hv_reg_t name) const {

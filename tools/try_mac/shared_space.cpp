@@ -35,11 +35,15 @@ constexpr std::uint64_t kCode = kSpace + 0xC000;
 constexpr std::uint64_t kCount = kCode + 0x100;
 constexpr std::uint64_t kCallFunction = kCode + 0x200;
 constexpr std::uint64_t kCallVectors = kCode + 0x300;
+constexpr std::uint64_t kLoop = kCode + 0x400;
+constexpr std::uint64_t kClock = kCode + 0x480;
 constexpr std::uint64_t kStart = 0x10000;
 /// Data far away that gets its memory after the virtual machine has it.
 constexpr std::uint64_t kData = kSpace + 9 * kGigabyte;
 
 constexpr std::uint32_t kFromProgram = 0x400;
+/// A trapped access to a system register.
+constexpr std::uint32_t kClassRegister = 0x18;
 constexpr std::uint64_t kCounts = 1'000'000;
 constexpr std::uint64_t kLocalCalls = 10'000'000;
 
@@ -142,6 +146,16 @@ private:
               0xD63F0120U, // blr x9
               0xD4000061U, // svc #3
           });
+    write(kLoop,
+          std::array{
+              0x91000421U, // add x1, x1, #1
+              0x17FFFFFFU, // b to add
+          });
+    write(kClock,
+          std::array{
+              0xD53BE021U, // mrs x1, cntpct_el0
+              0xD4000101U, // svc #8
+          });
     write(kCallVectors,
           std::array{
               0xD4000201U, // svc #16
@@ -161,6 +175,50 @@ bool came_by(const Stop &stop, std::uint32_t call) {
               stop.detail,
               static_cast<unsigned long long>(stop.address));
   return false;
+}
+
+std::uint64_t read_by(VirtualCore &core, std::uint64_t address) {
+  // The code adds one to what is there and leaves it in x1.
+  core.set_reg(HV_REG_X0, address);
+  return came_by(core.start(kCode), 1) ? core.reg(HV_REG_X1) - 1 : ~std::uint64_t{0};
+}
+
+/// The port gives memory back by putting an empty mapping in its place.
+void replace_memory(VirtualCore &core) {
+  constexpr std::uint64_t kPlace = kData + 0x10 * kHostPage;
+  auto *const place = reinterpret_cast<void *>(kPlace);
+  Space::commit(kPlace, kHostPage);
+  word(kPlace) = 70;
+  check(read_by(core, kPlace) == 70, "a page of its own is read");
+  if (mmap(place, kHostPage, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != place) {
+    throw std::runtime_error("no replacement");
+  }
+  word(kPlace) = 80;
+  check(read_by(core, kPlace) == 80, "a replaced page is seen without telling the hypervisor");
+  require(hv_vm_unmap(kPlace, kHostPage), "take a page from the virtual machine");
+  require(hv_vm_map(place, kPlace, kHostPage, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC), "give it back");
+  word(kPlace) = 90;
+  check(read_by(core, kPlace) == 90, "a replaced page is seen once it was mapped again");
+}
+
+void stop_from_outside(VirtualCore &core) {
+  core.set_reg(HV_REG_X1, 0);
+  std::thread other([&core] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    core.interrupt();
+  });
+  const Stop stop = core.start(kLoop);
+  other.join();
+  check(stop.by == Stop::By::Request && core.reg(HV_REG_X1) > 1000, "another thread can stop it");
+  std::printf(
+      "  at %#llx, program status %#llx\n", static_cast<unsigned long long>(stop.address), core.reg(HV_REG_CPSR));
+}
+
+void read_clock(VirtualCore &core) {
+  core.set(HV_SYS_REG_CNTKCTL_EL1, 0);
+  const Stop stop = core.start(kClock);
+  check(stop.by == Stop::By::Vectors && stop.exception == kClassRegister, "reading the clock can be caught");
+  std::printf("  class %#x detail %#x\n", stop.exception, stop.detail);
 }
 
 /// Both sides count up the same number, as two threads of a program would.
@@ -196,6 +254,9 @@ void try_shared_space() {
     core.set_reg(HV_REG_X0, kData);
     check(came_by(core.start(kCode), 1) && word(kData) == 42, "memory given later is the same on both sides");
     count_together(core);
+    replace_memory(core);
+    stop_from_outside(core);
+    read_clock(core);
 
     core.set_reg(HV_REG_X2, kLocalCalls);
     const auto before = std::chrono::steady_clock::now();
@@ -211,6 +272,14 @@ void try_shared_space() {
     core.set_reg(HV_REG_X9, function);
     check(came_by(core.start(kCallFunction), 3) && word(kData) == 142 && core.reg(HV_REG_X0) == (142U ^ 100U),
           "a function of this program runs inside the virtual machine");
+    core.set_reg(HV_REG_X0, kSpace + 20 * kGigabyte);
+    const Stop missing = core.start(kCode);
+    check(missing.by == Stop::By::Machine && missing.address == kSpace + 20 * kGigabyte,
+          "memory the program does not have stops it");
+    std::printf("  class %#x detail %#x address %#llx\n",
+                missing.exception,
+                missing.detail,
+                static_cast<unsigned long long>(missing.address));
   } catch (const std::exception &error) {
     std::printf("no shared space: %s\n", error.what());
   }

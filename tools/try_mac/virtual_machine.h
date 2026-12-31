@@ -38,8 +38,10 @@ public:
   Machine &operator=(const Machine &) = delete;
 };
 
-/// Why the program stopped: its own exception, seen from the privileged side.
+/// Why the program stopped: its own exception, seen from the privileged side, or one of the machine's memory.
 struct Stop {
+  enum class By : std::uint8_t { Vectors, Machine, Request };
+  By by;
   std::uint32_t exception;
   std::uint32_t detail;
   std::uint64_t address;
@@ -64,6 +66,8 @@ public:
   /// Enters the program at an address, and runs it until it calls the host.
   Stop start(std::uint64_t address);
   Stop resume();
+  /// Makes `start` or `resume` return. Callable from any thread.
+  void interrupt();
   [[nodiscard]] unsigned long long reg(hv_reg_t name) const;
   void set_reg(hv_reg_t name, std::uint64_t value);
   void set(hv_sys_reg_t name, std::uint64_t value);
