@@ -33,6 +33,9 @@ Most of a program's time is in blocks of a few instructions, so what surrounds e
 `env-assets/unicorn/test.sh` runs dynarmic's tests, which compare random programs with Unicorn; those that let accesses fault (`[.a64faults]`) run
 alone, since the test framework takes the signal handler back.
 
+`env-assets/unicorn/test_windows.sh "[a64]"` runs those that need no Unicorn as a Windows program under Wine. A change to the emitters or the register allocator passes both:
+Windows keeps other registers across a call.
+
 ## Translated in advance
 
 What earlier runs needed is translated in the background, by threads of low priority, while the program runs. The program never waits
