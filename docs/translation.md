@@ -39,7 +39,7 @@ Windows keeps other registers across a call.
 ## Translated in advance
 
 What earlier runs needed is translated in the background, by threads of low priority, while the program runs. The program never waits
-for them; what is missing is translated when it is reached, as before. Two sources:
+for them; what is missing is translated when it is reached, as before. Three sources, the third for shaders only:
 
 - **This player's own runs.** `CodeHistory` (`cpu/code_history.h`) writes down where each block starts that a core had to translate, and
   `ShaderHistory` (`nvn/shader_history.h`) what went into each shader's translation: code, state, kinds of textures.
@@ -48,6 +48,12 @@ for them; what is missing is translated when it is reached, as before. Two sourc
   renderer waits for one that is being made and makes one that nobody began. The two ways hold different state, so each starts the file over.
 - **Lists that come with a port**, from other runs: the same files, but shaders without their code. Those wait until the program loads
   a shader with the same hash, and then are translated from the program's code before it draws with it.
+- **What the program loads.** `ShaderHistory::joined` prepares each set of shaders the program puts together that no list knows, after everything
+  known, with the state `ShaderForesight` (`nvn/shader_foresight.h`) expects: that of recorded shaders of the same kind. `PipelineHistory::together`
+  makes pipelines for what others of the same kind were drawn into. `GameOptions::foresees_shaders` turns it off, to compare.
+
+`nvn::PauseLog` (`nvn/pause_log.h`) writes a line for each picture that took over 50 ms, at most 500: how long, and how many shaders, pipelines,
+textures and blocks of code were made meanwhile, with their time. Time that none of them explains is the program's own or the machine's.
 
 All are `history::RecordFile`s: a key, then records with a checksum, added as the run goes. A damaged end is cut off, another key starts
 over, and a file that cannot be written only costs the time it would have saved. The key of code is the modules' names, builds and

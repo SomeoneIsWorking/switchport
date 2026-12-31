@@ -60,7 +60,7 @@ void count(const nvn::ShaderStore &store, const nvn::RecordedShader &shader, Tal
   } else if (!same_slots) {
     ++tally.other_slots;
     for (const nvn::ShaderResource &resource : variant->resources) {
-      if (!resource.fits(shader.slots)) {
+      if (resource.bound_slot && !resource.fits(shader.slots)) {
         ++tally.kinds[{resource.bound_kind, shader.slots.texture_kind(*resource.bound_slot)}];
       }
     }
