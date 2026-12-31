@@ -11,8 +11,27 @@
   takes the lock. Two threads can translate the same block; the second one's is thrown away.
 - A jump between blocks is one aligned 32-bit displacement, written while others run the code. Until its target is known it leads back
   to the dispatcher.
-- `invalidate` forgets code for all cores and makes them leave it. Each core then clears its return stack and its 16 MB
+- `invalidate` forgets code for all cores and makes them leave it. Each core then clears its return stack and its
   dispatch table, so it is for module loads, not for every picture. A full cache starts over once every core has left it.
+
+## How the code is made cheap
+
+Most of a program's time is in blocks of a few instructions, so what surrounds each one counts as much as the instruction itself.
+
+- **Flags** stay in the processor. A compare followed by its branch or select is a compare and a jump; the guest's flags are stored only when
+  something may still read them. `flag_liveness` looks up to 48 instructions into what follows a block to find out. It takes for granted
+  that code which is replaced is invalidated together with the code that jumps to it, and it is off with cycle counting, which can stop a core
+  between any two blocks.
+- **Addresses** are folded (`instruction_folding`): a constant offset goes into the load or store, a small shift into the addition.
+- **Loads and stores** are one move at the guest's address. One that faults continues in a fallback that keeps the processor's flags.
+- **Single floats** stay in vector registers, from the load to the store. The rest of the register is cleared only when the guest's register is written.
+- **What rarely runs** (fallbacks, ways back to the dispatcher) lies in the last quarter of each emitter's region, away from what does.
+- **Jumps to computed addresses** go through a table of 32,768 places for each core, each with a second one beside it, and returns through a
+  stack of 32. The table was 16 MB before: programs jump to so many places that looking into it was a cache miss nearly every time.
+- **No halt check on forward jumps**: every loop has a backward one, so a core still leaves soon.
+
+`env-assets/unicorn/test.sh` runs dynarmic's tests, which compare random programs with Unicorn; those that let accesses fault (`[.a64faults]`) run
+alone, since the test framework takes the signal handler back.
 
 ## Translated in advance
 
