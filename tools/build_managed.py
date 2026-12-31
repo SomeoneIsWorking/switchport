@@ -1,6 +1,7 @@
 """Publishes the .NET parts (package reader, shader translator) as native libraries.
 
-For Linux they go to build/managed/lib. For Windows (--runtime win-x64, on Linux too) they go to build/managed/win-x64; that needs
+For Linux they go to build/managed/lib, for a Mac (--runtime osx-arm64, on a Mac) to build/managed/osx-arm64. For
+Windows (--runtime win-x64, on Linux too) they go to build/managed/win-x64; that needs
 lld-link and Microsoft's libraries: `xwin --accept-license splat --output ~/.local/share/xwin`, whose licence is Microsoft's.
 """
 
@@ -38,7 +39,7 @@ def main() -> int:
     arguments = parser.parse_args()
     windows = arguments.runtime == WINDOWS
     environment = windows_environment(arguments.xwin) if windows else None
-    output = ROOT / "build/managed" / (WINDOWS if windows else "lib")
+    output = ROOT / "build/managed" / ("lib" if arguments.runtime == "linux-x64" else arguments.runtime)
     for name in arguments.library or LIBRARIES:
         command = ["dotnet", "publish", ROOT / "managed" / name, "-c", "Release", "-r", arguments.runtime, "-v", "q", "-o", output]
         command += [f"-p:{option}" for option in WINDOWS_OPTIONS] if windows else []

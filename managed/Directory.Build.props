@@ -10,6 +10,7 @@
     <BaseOutputPath>$(MSBuildThisFileDirectory)../build/managed/bin/$(MSBuildProjectName)/</BaseOutputPath>
   </PropertyGroup>
   <ItemGroup Condition="'$(PublishAot)' == 'true' or $(MSBuildProjectName.StartsWith('switchport_'))">
-    <LinkerArg Include="-Wl,-soname,$(MSBuildProjectName).so" Condition="!$(RuntimeIdentifier.StartsWith('win'))" />
+    <LinkerArg Include="-Wl,-soname,$(MSBuildProjectName).so" Condition="$(RuntimeIdentifier.StartsWith('linux'))" />
+    <LinkerArg Include="-Wl,-install_name,@rpath/$(MSBuildProjectName).dylib" Condition="$(RuntimeIdentifier.StartsWith('osx'))" />
   </ItemGroup>
 </Project>

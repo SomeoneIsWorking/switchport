@@ -25,13 +25,22 @@ inline constexpr std::uint64_t kThreadLocalSize = 0x0010000000;
 /// What a region's start is a multiple of when it has to move.
 inline constexpr std::uint64_t kRegionAlignment = 0x0010000000;
 
+/// The alias region is halved where the host system leaves too few addresses for all of it.
+std::uint64_t alias_size(const std::vector<host::Reservation> &pieces) {
+  std::uint64_t most = 0;
+  for (const host::Reservation &piece : pieces) {
+    most = std::max(most, piece.size);
+  }
+  return most > kAliasSize ? kAliasSize : kAliasSize / 2;
+}
+
 } // namespace
 
 AddressSpace::AddressSpace()
     : reserved_(host::reserve(kAddressSpaceBase, kAddressSpaceEnd - kAddressSpaceBase)),
       whole_{kAddressSpaceBase, kAddressSpaceEnd - kAddressSpaceBase},
       code_(room({.base = kCodeBase, .size = kCodeSize})),
-      alias_(room({.base = std::max(kAliasBase, code_.end()), .size = kAliasSize})),
+      alias_(room({.base = std::max(kAliasBase, code_.end()), .size = alias_size(reserved_)})),
       heap_(room({.base = std::max(kHeapBase, alias_.end()), .size = kHeapSize})),
       stack_(room({.base = std::max(kStackBase, heap_.end()), .size = kStackSize})),
       thread_local_(room({.base = std::max(kThreadLocalBase, stack_.end()), .size = kThreadLocalSize})) {

@@ -203,6 +203,7 @@ std::string Process::locate(std::uint64_t address) const {
 
 void Process::start(std::uint64_t entry) {
   started_ = true;
+  call_counts_.prepare(kFirstHostCall + host_functions_.size());
   const memory::Range &stacks = memory_.stack();
   const std::uint64_t stack_base = stacks.end() - options_.main_stack_size - memory::kPageSize;
   memory_.commit(stack_base, options_.main_stack_size, memory::Kind::Stack, memory::kRead | memory::kWrite);
@@ -290,6 +291,9 @@ void Process::run_thread(std::size_t index, Thread &thread) {
 }
 
 void Process::supervisor_call(cpu::Core &core, std::uint32_t number) {
+  if (number < kFirstHostCall + host_functions_.size()) {
+    call_counts_.add(core.index(), number);
+  }
   if (number >= kFirstHostCall && number - kFirstHostCall < host_functions_.size()) {
     const HostEntry &entry = host_functions_[number - kFirstHostCall];
     if (!entry.is_watch) {
@@ -351,6 +355,22 @@ void Process::report_fault(cpu::Core &core, std::string_view what) {
   faulted_ = true;
   core.stop();
   stop();
+}
+
+std::string Process::describe_calls() const {
+  std::string text;
+  if (!started_) {
+    return text;
+  }
+  for (std::size_t number = 0; number < kFirstHostCall + host_functions_.size(); ++number) {
+    if (const std::uint64_t count = call_counts_.total(number); count != 0) {
+      text += std::format("{} {}\n",
+                          count,
+                          number < kFirstHostCall ? std::format("svc {:#x}", number)
+                                                  : host_functions_[number - kFirstHostCall].name);
+    }
+  }
+  return text;
 }
 
 std::string Process::describe() const {

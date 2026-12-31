@@ -1,6 +1,7 @@
 #pragma once
 
 #include "switchport/cpu/core.h"
+#include "switchport/kernel/call_counts.h"
 #include "switchport/kernel/objects.h"
 #include "switchport/kernel/scheduler.h"
 #include "switchport/memory/address_space.h"
@@ -128,6 +129,8 @@ public:
   /// Writes registers, call chain and all threads to the log, then stops the program.
   void report_fault(cpu::Core &core, std::string_view what);
   [[nodiscard]] std::string call_chain(std::uint64_t pc, std::uint64_t link, std::uint64_t frame) const;
+  /// How often the program called each function of the host and of the system so far, for maintainers.
+  [[nodiscard]] std::string describe_calls() const;
   [[nodiscard]] std::string describe() const;
 
 private:
@@ -164,6 +167,7 @@ private:
   HandleTable handles_;
   std::vector<Module> modules_;
   std::vector<HostEntry> host_functions_;
+  CallCounts call_counts_{kCoreCount};
   std::uint64_t next_stub_ = 0;
   std::uint64_t last_page_ = 0;
   std::uint64_t exception_context_ = 0;
