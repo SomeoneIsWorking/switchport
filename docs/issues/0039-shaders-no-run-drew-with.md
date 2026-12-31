@@ -20,4 +20,8 @@ recorded pipelines there are 17 states, and five of them have 94%. `ShaderOption
 
 `PauseLog` writes a line for each picture that took over 50 ms, with what was made meanwhile.
 
-`switchport_try_foresight` compares the foresight with a player's file, without the game. To measure still: that, how many sets a game loads and never draws with, and what preparing them costs.
+`switchport_try_foresight` compares the foresight with a player's file, without the game. On 1539 translations it finds 923 of 927 vertex shaders, whose inputs' kinds it is given, 452 of 573 fragment shaders
+and 9 of 39 compute shaders. The rest read textures of integers, which the code does not tell, or images.
+
+A translation is also taken now for another kind of texture than it was made with, where the translator never asked for the kind (`ShaderResource::depends_on_kind`): programs bind flat textures
+where a shader reads several layers, and each such pair was translated anew.

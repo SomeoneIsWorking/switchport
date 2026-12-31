@@ -12,8 +12,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <map>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace switchport::tools {
 
@@ -33,6 +35,8 @@ struct Tally {
   std::uint32_t other_state = 0;
   std::uint32_t other_slots = 0;
   std::uint64_t ticks = 0;
+  /// Of textures that were bound as another kind: the expected and the bound one.
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> kinds;
 };
 
 void count(const nvn::ShaderStore &store, const nvn::RecordedShader &shader, Tally &tally) {
@@ -49,13 +53,17 @@ void count(const nvn::ShaderStore &store, const nvn::RecordedShader &shader, Tal
     return;
   }
   const bool same_slots = std::ranges::all_of(variant->resources, [&](const nvn::ShaderResource &resource) {
-    return !resource.bound_slot || shader.slots.texture_kind(*resource.bound_slot) == nvn::kSamplerNone ||
-           shader.slots.texture_kind(*resource.bound_slot) == resource.bound_kind;
+    return resource.fits(shader.slots);
   });
   if (!(variant->state == shader.state)) {
     ++tally.other_state;
   } else if (!same_slots) {
     ++tally.other_slots;
+    for (const nvn::ShaderResource &resource : variant->resources) {
+      if (!resource.fits(shader.slots)) {
+        ++tally.kinds[{resource.bound_kind, shader.slots.texture_kind(*resource.bound_slot)}];
+      }
+    }
   } else {
     ++tally.found;
   }
@@ -83,6 +91,9 @@ int run(const char *file) {
                   tally.other_slots,
                   tally.untold,
                   static_cast<double>(tally.ticks) * 1000 / cpu::kTicksPerSecond / tally.all);
+      for (const auto &[kinds, times] : tally.kinds) {
+        std::printf("  %u times kind %#x, bound as %#x\n", times, kinds.first, kinds.second);
+      }
     }
   }
   return 0;

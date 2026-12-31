@@ -258,9 +258,15 @@ internal sealed unsafe class RequestAccessor(TranslationRequest* request) : IGpu
     public int QueryTextureArrayLengthFromPool() => 1 << 20;
     public int QueryTextureArrayLengthFromBuffer(int slot) => slot == Handles.ConstantBuffer ? Handles.Words : 32;
 
+    private readonly HashSet<int> _askedSlots = [];
+
+    /// <summary>Whether the code depends on the kind of texture in the slot a handle names.</summary>
+    public bool AskedForKind(int handle, int cbufSlot) => _askedSlots.Contains(Handles.Slot(handle, cbufSlot, image: false));
+
     public SamplerType QuerySamplerType(int handle, int cbufSlot = -1)
     {
         int slot = Handles.Slot(handle, cbufSlot, image: false);
+        _askedSlots.Add(slot);
         int image = Handles.Slot(handle, cbufSlot, image: true);
         ushort type = image >= 0 ? request->ImageTypes[image] : slot >= 0 ? request->TextureTypes[slot] : (ushort)0;
 

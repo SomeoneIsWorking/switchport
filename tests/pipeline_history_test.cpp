@@ -84,9 +84,10 @@ bool run(const std::filesystem::path &folder) {
   third.ready(2, shader(32), 0);
   third.ready(4, shader(34), 0);
   third.ready(5, shader(35), 1);
+  third.add(record_of(1, 2));
   third.together(together_of(1, 4));
   third.together(together_of(1, 5));
-  for (int i = 0; made < 3 && i < 500; ++i) {
+  for (int i = 0; made < 2 && i < 500; ++i) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
   }
   right &= check("shaders no run drew with are ready for what others like them are drawn into",

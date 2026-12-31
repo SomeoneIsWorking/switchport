@@ -30,8 +30,11 @@ SlotKinds ShaderForesight::slots(std::span<const ShaderResource> resources) {
   SlotKinds slots;
   for (const ShaderResource &resource : resources) {
     if (resource.kind == ResourceKind::Texture && resource.bound_slot) {
-      // Code reads a buffer as it does a texture of one dimension, which programs hardly have.
-      slots.textures.at(*resource.bound_slot) = resource.read_kind == kSampler1D ? kSamplerBuffer : resource.read_kind;
+      // What only asks for a texture's size says nothing of its kind, so another use of the slot decides.
+      std::uint16_t &kind = slots.textures.at(*resource.bound_slot);
+      if (kind == kSamplerNone || kind == kSamplerBuffer) {
+        kind = resource.read_kind == kSampler1D ? kSamplerBuffer : resource.read_kind;
+      }
     }
   }
   return slots;

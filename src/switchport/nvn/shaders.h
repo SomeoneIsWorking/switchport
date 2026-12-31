@@ -110,6 +110,10 @@ struct ShaderResource {
   /// What the shader reads it as, which a program may leave different from what it binds.
   std::uint16_t read_kind = kSamplerNone;
   std::uint8_t bound_format = 0;
+  /// The translation would be another for another kind in the slot.
+  bool depends_on_kind = false;
+  /// Whether the translation is right for what is in the slots.
+  [[nodiscard]] bool fits(const BoundSlots &slots) const;
 };
 
 struct ShaderVariant {

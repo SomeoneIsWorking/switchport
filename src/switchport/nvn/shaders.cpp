@@ -56,7 +56,7 @@ struct TranslatedBinding {
   std::int32_t handle_buffer;
   std::int32_t handle;
   std::int32_t array_length;
-  std::int32_t is_separate;
+  std::int32_t depends_on_kind;
 };
 struct TranslationResult {
   const std::uint32_t *code;
@@ -209,6 +209,21 @@ std::uint16_t sampler_kind(NVNtextureTarget target) {
   }
 }
 
+bool ShaderResource::fits(const BoundSlots &slots) const {
+  if (!bound_slot) {
+    return true;
+  }
+  if (kind == ResourceKind::Image) {
+    const std::uint16_t image = slots.image_kind(*bound_slot);
+    return image == kSamplerNone || (image == bound_kind && bound_format == slots.image_format(*bound_slot));
+  }
+  const std::uint16_t texture = slots.texture_kind(*bound_slot);
+  constexpr std::uint16_t kIntegers = kSamplerSigned | kSamplerUnsigned;
+  // Nothing bound reads as a null texture of any kind.
+  return texture == kSamplerNone || texture == bound_kind ||
+         (!depends_on_kind && (texture & kIntegers) == (bound_kind & kIntegers));
+}
+
 const ShaderCode *stage_after(const std::array<ShaderCode *, kStages> &stages, NVNshaderStage stage) {
   constexpr std::array kOrder{NVN_SHADER_STAGE_VERTEX,
                               NVN_SHADER_STAGE_TESS_CONTROL,
@@ -343,20 +358,11 @@ const GpuBuffer &ShaderStore::constants(ShaderCode &code) const {
 
 const ShaderVariant *ShaderStore::find(ShaderCode &code, const ShaderState &state, const BoundSlots &slots) {
   const ShaderState wanted = relevant(code, state);
-  const auto fits = [&](const ShaderResource &resource) {
-    if (!resource.bound_slot) {
-      return true;
-    }
-    const std::uint32_t slot = *resource.bound_slot;
-    const bool image = resource.kind == ResourceKind::Image;
-    const std::uint16_t kind = image ? slots.image_kind(slot) : slots.texture_kind(slot);
-    // Nothing bound reads as a null texture of any kind.
-    return kind == kSamplerNone ||
-           (kind == resource.bound_kind && (!image || resource.bound_format == slots.image_format(slot)));
-  };
   const auto known = [&]() -> ShaderVariant * {
     const auto found = std::ranges::find_if(code.variants, [&](const auto &variant) {
-      return variant->state == wanted && std::ranges::all_of(variant->resources, fits);
+      return variant->state == wanted && std::ranges::all_of(variant->resources, [&](const ShaderResource &resource) {
+               return resource.fits(slots);
+             });
     });
     return found == code.variants.end() ? nullptr : found->get();
   };
@@ -403,6 +409,8 @@ std::unique_ptr<ShaderVariant>
 ShaderStore::foresee(const ShaderCode &code, const ShaderState &state, SlotKinds &slots) const {
   const ShaderState wanted = relevant(code, state);
   std::vector<std::uint32_t> words;
+  // The translator asks where a buffer is possible, and takes the shader's word for the rest.
+  slots.textures.fill(kSamplerBuffer);
   const auto unsure = read(code, wanted, slots, false, words);
   const bool has_images = std::ranges::any_of(unsure->resources, [](const ShaderResource &resource) {
     return resource.kind == ResourceKind::Image && resource.bound_slot;
@@ -491,6 +499,7 @@ std::unique_ptr<ShaderVariant> ShaderStore::read(const ShaderCode &code,
         const std::uint32_t slot = *resource.bound_slot;
         resource.bound_kind = image ? slots.image_kind(slot) : slots.texture_kind(slot);
         resource.bound_format = image ? slots.image_format(slot) : 0;
+        resource.depends_on_kind = image || binding.depends_on_kind != 0;
       }
       if (binding.array_length != 1) {
         lucent::error(

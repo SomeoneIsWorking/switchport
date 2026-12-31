@@ -33,7 +33,9 @@ internal struct ShaderBinding
     public int HandleBuffer;
     public int Handle;
     public int ArrayLength;
-    public int IsSeparate;
+
+    /// <summary>The code would be another for another kind of texture.</summary>
+    public int DependsOnKind;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -69,7 +71,7 @@ internal static unsafe class ShaderExports
                 (ulong)unwritten[3] << 32 | unwritten[2],
                 (ulong)unwritten[1] << 32 | unwritten[0]));
             ShaderProgram program = context.Translate();
-            return Pack(program, accessor.Messages);
+            return Pack(program, accessor);
         }
         catch (Exception error)
         {
@@ -82,10 +84,10 @@ internal static unsafe class ShaderExports
     [UnmanagedCallersOnly(EntryPoint = "sps_free")]
     public static void Free(TranslationResult* result) => NativeMemory.Free(result);
 
-    private static TranslationResult* Pack(ShaderProgram program, List<string> messages)
+    private static TranslationResult* Pack(ShaderProgram program, RequestAccessor accessor)
     {
-        List<ShaderBinding> bindings = Collect(program.Info);
-        byte[] text = Encoding.UTF8.GetBytes(string.Join('\n', messages) + "\0");
+        List<ShaderBinding> bindings = Collect(program.Info, accessor);
+        byte[] text = Encoding.UTF8.GetBytes(string.Join('\n', accessor.Messages) + "\0");
         int bindingBytes = bindings.Count * sizeof(ShaderBinding);
         byte* memory = (byte*)NativeMemory.Alloc((nuint)(sizeof(TranslationResult) + bindingBytes + program.BinaryCode.Length + text.Length));
         TranslationResult* result = (TranslationResult*)memory;
@@ -113,7 +115,7 @@ internal static unsafe class ShaderExports
         return result;
     }
 
-    private static List<ShaderBinding> Collect(ShaderProgramInfo info)
+    private static List<ShaderBinding> Collect(ShaderProgramInfo info, RequestAccessor accessor)
     {
         List<ShaderBinding> bindings = [];
 
@@ -136,18 +138,18 @@ internal static unsafe class ShaderExports
 
         foreach (TextureDescriptor texture in info.Textures)
         {
-            bindings.Add(Describe(BindingKind.Texture, texture));
+            bindings.Add(Describe(BindingKind.Texture, texture, accessor));
         }
 
         foreach (TextureDescriptor image in info.Images)
         {
-            bindings.Add(Describe(BindingKind.Image, image));
+            bindings.Add(Describe(BindingKind.Image, image, accessor));
         }
 
         return bindings;
     }
 
-    private static ShaderBinding Describe(BindingKind kind, TextureDescriptor texture) => new()
+    private static ShaderBinding Describe(BindingKind kind, TextureDescriptor texture, RequestAccessor accessor) => new()
     {
         Kind = kind,
         Binding = texture.Binding,
@@ -156,7 +158,7 @@ internal static unsafe class ShaderExports
         HandleBuffer = texture.CbufSlot,
         Handle = texture.HandleIndex,
         ArrayLength = texture.ArrayLength,
-        IsSeparate = texture.Separate ? 1 : 0,
+        DependsOnKind = accessor.AskedForKind(texture.HandleIndex, texture.CbufSlot) ? 1 : 0,
         IsWritten = (texture.Flags & TextureUsageFlags.ImageStore) != 0 ? 1 : 0,
     };
 }
