@@ -43,18 +43,18 @@ function working on the program's own NVN objects (`nvn/objects.h`).
 - A port can draw on ASTC pictures it knows by content (`nvn/redrawn_pictures.h`). Their format is then always decoded, and
   `redraw()` uploads them again from the program's memory, so a change shows while the program runs.
 
-## Four ways to the driver
+## Five ways to the driver
 
-`ShaderUse` says how the card is used. `GpuDevice` opens it for one of the four, and nothing of the others is switched on.
+`ShaderUse` says how the card is used. `GpuDevice` opens it for one of the five, and nothing of the others is switched on.
 
-| | Objects | ObjectsAndSets | Pipelines | Plain |
-|---|---|---|---|---|
-| Name | `objects` | `objects-sets` | `pipelines` | `plain` |
-| Shaders | `VkShaderEXT`, compiled in the background as soon as they are known | as Objects | modules; `Pipelines` compiles a pipeline at its first draw | as Pipelines |
-| What they read | bytes in a buffer; `DescriptorSets` hides the difference | sets from pools | sets from pools | as Pipelines |
-| Drawing state | set while drawing | set while drawing | logic operation, patch size and provoking vertex are part of the pipeline, the rest is set while drawing | `FixedState` is part of the pipeline, the rest is set while drawing |
-| The program's memory | shared, or copied on a card with its own | as Objects | as Objects | copied |
-| Used for | Mesa's driver for AMD cards | NVIDIA's when objects are asked for | every other driver | drivers without what the others need |
+| | Objects | ObjectsAndSets | Pipelines | Plain | Narrow |
+|---|---|---|---|---|---|
+| Name | `objects` | `objects-sets` | `pipelines` | `plain` | `narrow` |
+| Shaders | `VkShaderEXT`, compiled in the background as soon as they are known | as Objects | modules; `Pipelines` compiles a pipeline at its first draw | as Pipelines | as Pipelines |
+| What they read | bytes in a buffer; `DescriptorSets` hides the difference | sets from pools | sets from pools | as Pipelines | as Pipelines |
+| Drawing state | set while drawing | set while drawing | logic operation, patch size and provoking vertex are part of the pipeline, the rest is set while drawing | `FixedState` is part of the pipeline, the rest is set while drawing | as Plain, and the vertices' layout is part of the pipeline as well |
+| The program's memory | shared, or copied on a card with its own | as Objects | as Objects | copied | copied |
+| Used for | Mesa's driver for AMD cards | NVIDIA's when objects are asked for | every other driver | drivers without what the others need | drivers that have not even that, such as MoltenVK on a Mac |
 
 `Objects` is the default only where it has been seen to draw right. AMD's and Intel's drivers for Windows cannot set the logic operation, the patch size, the provoking
 vertex or alpha to one while drawing (vulkan.gpuinfo.org), so pipelines hold these.
@@ -76,6 +76,11 @@ Measured on 2026-12-26 on a Radeon RX 6700 XT with a Ryzen 7 5700X, two starts o
 pipelines (Sparks of Hope 326 in a world, 363 in a battle, the same compile time); 9 to 11% more instructions in the whole process; 2 to 5 ms a picture more on the
 renderer's thread. A third of that thread's cycles compare 14 to 25 MB of memory a picture; helper threads and hashes in place of the comparison did not make it shorter.
 The pictures came as evenly. So `Plain` is a choice and not the default on NVIDIA's cards; it has not been tried on one.
+
+`Narrow` does without vertex input as dynamic state, null descriptors, border colours of the program's choice, a provoking vertex, and lists that restart; `GpuDevice` leaves them off on
+every card, so the way can be proven on one that has them. `NothingBound` gives small resources full of zeros in place of null handles. What stays different from the console: a border takes the
+nearest of transparent black, black and white, an input that is not blended between corners comes from a triangle's first corner instead of its last, and an index that restarts is an ordinary
+one in a list. No pipelines are prepared from earlier runs, since `PipelineRecord` has no layout of vertices. Not seen to draw anywhere yet (2026-12-31).
 
 ## Enlarging the scene
 
@@ -104,8 +109,8 @@ image of the target's size, and the draw reads that image in the scene's place. 
 - `Driver::lose_card()` causes one for a test. The `batch` log channel names every batch with its shaders, to find a player's batch in a run here.
 - `ImageAddresses` knows where images are, to name an address in the report.
 - `shader_trial` looks, after the game is gone, for the work or the shader that loses the card; `trial_shaders.h` holds its own shaders, made
-  from `trial_shaders/`. `TrialBench` does the work, `TrialWay` hands it over in any way of `ShaderUse` but `Plain`.
-- `PlainTrial` tries the third way with the renderer's own pools, pipelines, sets and drawing state, opens the device with all the renderer needs, and compares
+  from `trial_shaders/`. `TrialBench` does the work, `TrialWay` hands it over in any way of `ShaderUse` but those two.
+- `PlainTrial` tries `Plain` and `Narrow` with the renderer's own pools, pipelines, sets and drawing state, opens the device with all the renderer needs, and compares
   what the card made: memory both sides change over 40 batches, a draw with vertices, blending, a channel mask.
 - `report_card` tries a card in every way without a game, for `switchport_try_card` and the Android app `android/card-trial`. It opens the device
   with `DriverNeeds::Trial`: an extension the driver lacks is a line of the report. For the first two ways the pipelines hold their own state, so a pass says nothing of the

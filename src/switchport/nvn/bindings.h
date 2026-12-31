@@ -5,6 +5,7 @@
 #include "switchport/nvn/frame_sample.h"
 #include "switchport/nvn/frame_trace.h"
 #include "switchport/nvn/images.h"
+#include "switchport/nvn/nothing_bound.h"
 #include "switchport/nvn/samplers.h"
 #include "switchport/nvn/shaders.h"
 
@@ -23,6 +24,7 @@ public:
   Bindings(const GpuDevice &device,
            const DescriptorLayout &layout,
            GpuStream &stream,
+           NothingBound &nothing,
            PoolStore &pools,
            ImageStore &images,
            ShaderStore &shaders,
@@ -107,6 +109,8 @@ private:
   void trace_constants(const ShaderCode &code);
   void trace_buffer(std::string_view kind, const ShaderResource &resource, VkDeviceAddress address, std::uint64_t size);
   void describe_storage(const Stage &stage, const ShaderResource &resource, NVNshaderStage which);
+  /// Where a texture belongs.
+  void describe_nothing(const ShaderResource &resource);
   void describe_texture(const Stage &stage, const ShaderResource &resource);
   void describe_image(const Stage &stage, const ShaderResource &resource);
   void describe_texels(const ShaderResource &resource, const TextureDescriptor &texture);
@@ -132,7 +136,8 @@ private:
   /// Goes with a texture the program bound without one.
   VkSampler no_sampler_;
   /// Of a texture with its sampler only the texture may be left out.
-  PreparedTexture nothing_;
+  PreparedTexture null_texture_;
+  NothingBound &nothing_;
   std::array<Stage, kStages> stages_{};
   std::array<NVNbufferRange, kVertexStreams> vertex_buffers_{};
   bool vertex_buffers_changed_ = true;

@@ -1,17 +1,21 @@
 #include "switchport/nvn/pipelines.h"
 
 #include "switchport/cpu/core.h"
+#include "switchport/memory/content_hash.h"
 
 #include <lucent/log.h>
 
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <optional>
 
 namespace switchport::nvn {
 
 namespace {
 
-/// What `DrawState::apply` sets where there are pipelines; with `ShaderUse::Plain` only the first ones.
+/// What `DrawState::apply` sets where there are pipelines; the last ones not where `is_plain`, and the
+/// vertices' layout before them not with `ShaderUse::Narrow`.
 constexpr std::array kDynamicState = {
     VK_DYNAMIC_STATE_VIEWPORT_WITH_COUNT,
     VK_DYNAMIC_STATE_SCISSOR_WITH_COUNT,
@@ -32,9 +36,9 @@ constexpr std::array kDynamicState = {
     VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
     VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
     VK_DYNAMIC_STATE_BLEND_CONSTANTS,
-    VK_DYNAMIC_STATE_VERTEX_INPUT_EXT,
     VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY,
     VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE,
+    VK_DYNAMIC_STATE_VERTEX_INPUT_EXT,
     VK_DYNAMIC_STATE_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE_EXT,
     VK_DYNAMIC_STATE_POLYGON_MODE_EXT,
     VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT,
@@ -49,6 +53,11 @@ constexpr std::array kDynamicState = {
 };
 constexpr std::size_t kFixedStates = 11;
 constexpr std::size_t kGraphicsStages = 5;
+
+std::uint32_t dynamic_states(ShaderUse use) {
+  const std::size_t held = is_plain(use) ? kFixedStates + (use == ShaderUse::Narrow ? 1 : 0) : 0;
+  return static_cast<std::uint32_t>(kDynamicState.size() - held);
+}
 
 /// A pipeline takes every topology of the class it was made for.
 VkPrimitiveTopology class_of(VkPrimitiveTopology topology) {
@@ -76,6 +85,60 @@ VkPipelineShaderStageCreateInfo stage_info(VkShaderStageFlagBits stage, VkShader
           .pSpecializationInfo = nullptr};
 }
 
+/// `VertexLayout` as a pipeline takes it.
+class VertexInput {
+public:
+  explicit VertexInput(const VertexLayout &layout) {
+    for (std::uint32_t location = 0; location < kVertexAttributes; ++location) {
+      const VertexLayout::Attribute &from = layout.attributes.at(location);
+      if (from.format != VK_FORMAT_UNDEFINED) {
+        attributes_.at(state_.vertexAttributeDescriptionCount++) = {
+            .location = location, .binding = from.stream, .format = from.format, .offset = from.offset};
+      }
+    }
+    for (std::uint32_t stream = 0; stream < kVertexStreams; ++stream) {
+      if ((layout.used >> stream & 1) != 0) {
+        const VertexLayout::Stream &from = layout.streams.at(stream);
+        const bool steps = from.divisor != 0;
+        bindings_.at(state_.vertexBindingDescriptionCount++) = {.binding = stream,
+                                                                .stride = from.stride,
+                                                                .inputRate = steps ? VK_VERTEX_INPUT_RATE_INSTANCE
+                                                                                   : VK_VERTEX_INPUT_RATE_VERTEX};
+        if (steps) {
+          divisors_.at(divided_.vertexBindingDivisorCount++) = {.binding = stream, .divisor = from.divisor};
+        }
+      }
+    }
+    divided_.pVertexBindingDivisors = divisors_.data();
+    state_.pNext = divided_.vertexBindingDivisorCount == 0 ? nullptr : &divided_;
+    state_.pVertexBindingDescriptions = bindings_.data();
+    state_.pVertexAttributeDescriptions = attributes_.data();
+  }
+  VertexInput(const VertexInput &) = delete;
+  VertexInput &operator=(const VertexInput &) = delete;
+
+  [[nodiscard]] const VkPipelineVertexInputStateCreateInfo &state() const {
+    return state_;
+  }
+
+private:
+  std::array<VkVertexInputBindingDescription, kVertexStreams> bindings_{};
+  std::array<VkVertexInputBindingDivisorDescriptionEXT, kVertexStreams> divisors_{};
+  std::array<VkVertexInputAttributeDescription, kVertexAttributes> attributes_{};
+  VkPipelineVertexInputDivisorStateCreateInfoEXT divided_{
+      .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT,
+      .pNext = nullptr,
+      .vertexBindingDivisorCount = 0,
+      .pVertexBindingDivisors = nullptr};
+  VkPipelineVertexInputStateCreateInfo state_{.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+                                              .pNext = nullptr,
+                                              .flags = 0,
+                                              .vertexBindingDescriptionCount = 0,
+                                              .pVertexBindingDescriptions = nullptr,
+                                              .vertexAttributeDescriptionCount = 0,
+                                              .pVertexAttributeDescriptions = nullptr};
+};
+
 /// A structure that says nothing, because dynamic state does.
 template <typename Structure> Structure left_open(VkStructureType type) {
   Structure structure{};
@@ -86,7 +149,7 @@ template <typename Structure> Structure left_open(VkStructureType type) {
 } // namespace
 
 Pipelines::Pipelines(const GpuDevice &device, const DescriptorLayout &layout)
-    : device_(device), layout_(layout), sets_most_(device.shader_use() != ShaderUse::Plain) {
+    : device_(device), layout_(layout), use_(device.shader_use()) {
   const VkPipelineCacheCreateInfo info{.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO,
                                        .pNext = nullptr,
                                        .flags = 0,
@@ -108,8 +171,9 @@ Pipelines::~Pipelines() {
 }
 
 void Pipelines::remember(const history::Files &files) {
-  if (!files.own.empty()) {
-    history_ = std::make_unique<PipelineHistory>(files, sets_most_ ? "" : "plain", [this](const PipelineKey &key) {
+  // A record has no layout of vertices.
+  if (!files.own.empty() && use_ != ShaderUse::Narrow) {
+    history_ = std::make_unique<PipelineHistory>(files, is_plain(use_) ? "plain" : "", [this](const PipelineKey &key) {
       return create(key);
     });
   }
@@ -124,17 +188,37 @@ void Pipelines::ready(const ShaderVariant &shader) {
 VkPipeline Pipelines::graphics(std::span<const ShaderVariant *const> shaders,
                                const TargetShape &targets,
                                std::uint32_t primitive,
-                               const FixedState &state) {
+                               const FixedState &state,
+                               const VertexLayout *vertices) {
   PipelineKey key{.state = {.colors = targets.color_formats,
                             .color_count = targets.colors,
                             .depth = targets.depth_format,
                             .stencil = targets.stencil_format,
                             .topology = class_of(topology(primitive)),
-                            .fixed = state}};
+                            .fixed = state},
+                  .vertices = intern(vertices)};
   for (std::size_t stage = 0; stage < kGraphicsStages; ++stage) {
     key.shaders.at(stage) = shaders[stage] == nullptr ? VK_NULL_HANDLE : shaders[stage]->module;
   }
   return find(key, shaders);
+}
+
+std::size_t Pipelines::LayoutHash::operator()(const VertexLayout &layout) const {
+  return memory::content_hash(static_cast<const void *>(&layout), sizeof(layout));
+}
+
+bool Pipelines::SameLayout::operator()(const VertexLayout &left, const VertexLayout &right) const {
+  return std::memcmp(&left, &right, sizeof(left)) == 0;
+}
+
+const VertexLayout *Pipelines::intern(const VertexLayout *vertices) {
+  if (vertices == nullptr) {
+    return nullptr;
+  }
+  if (last_layout_ == nullptr || !SameLayout{}(*last_layout_, *vertices)) {
+    last_layout_ = &*layouts_.insert(*vertices).first;
+  }
+  return last_layout_;
 }
 
 VkPipeline Pipelines::compute(const ShaderVariant &shader) {
@@ -216,14 +300,11 @@ VkPipeline Pipelines::create_graphics(const PipelineKey &key) const {
   raster.lineWidth = 1;
   raster.polygonMode = key.state.fixed.polygon_mode;
   raster.depthClampEnable = key.state.fixed.depth_clamp;
-  auto clip = left_open<VkPipelineRasterizationDepthClipStateCreateInfoEXT>(
-      VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_DEPTH_CLIP_STATE_CREATE_INFO_EXT);
-  clip.depthClipEnable = key.state.fixed.depth_clamp == VK_FALSE ? VK_TRUE : VK_FALSE;
   auto provoking = left_open<VkPipelineRasterizationProvokingVertexStateCreateInfoEXT>(
       VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT);
   provoking.provokingVertexMode = VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT;
-  clip.pNext = &provoking;
-  raster.pNext = &clip;
+  // A driver that lacks it takes the first vertex.
+  raster.pNext = use_ == ShaderUse::Narrow ? nullptr : &provoking;
   auto samples =
       left_open<VkPipelineMultisampleStateCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO);
   samples.rasterizationSamples = key.state.fixed.samples;
@@ -236,18 +317,21 @@ VkPipeline Pipelines::create_graphics(const PipelineKey &key) const {
   blend.pAttachments = key.state.fixed.blend.data();
   blend.logicOpEnable = key.state.fixed.logic;
   blend.logicOp = key.state.fixed.logic_op;
-  const VkPipelineDynamicStateCreateInfo dynamic{
-      .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-      .pNext = nullptr,
-      .flags = 0,
-      .dynamicStateCount = static_cast<std::uint32_t>(kDynamicState.size() - (sets_most_ ? 0 : kFixedStates)),
-      .pDynamicStates = kDynamicState.data()};
+  const VkPipelineDynamicStateCreateInfo dynamic{.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+                                                 .pNext = nullptr,
+                                                 .flags = 0,
+                                                 .dynamicStateCount = dynamic_states(use_),
+                                                 .pDynamicStates = kDynamicState.data()};
+  std::optional<VertexInput> vertices;
+  if (key.vertices != nullptr) {
+    vertices.emplace(*key.vertices);
+  }
   const VkGraphicsPipelineCreateInfo info{.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                                           .pNext = &targets,
                                           .flags = 0,
                                           .stageCount = stage_count,
                                           .pStages = stages.data(),
-                                          .pVertexInputState = nullptr,
+                                          .pVertexInputState = vertices ? &vertices->state() : nullptr,
                                           .pInputAssemblyState = &assembly,
                                           .pTessellationState = &tessellation,
                                           .pViewportState = &viewports,

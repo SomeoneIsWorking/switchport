@@ -216,8 +216,9 @@ private:
 /// Sets from pools, as programs have always made them.
 class PooledSets final : public DescriptorSets {
 public:
-  PooledSets(const GpuDevice &device, const DescriptorLayout &layout, GpuStream &stream)
-      : device_(device), layout_(layout), stream_(stream), pools_(std::make_shared<SetPools>(device)) {}
+  PooledSets(const GpuDevice &device, const DescriptorLayout &layout, GpuStream &stream, const NothingBound &nothing)
+      : device_(device), layout_(layout), stream_(stream), nothing_(nothing),
+        pools_(std::make_shared<SetPools>(device)) {}
 
   [[nodiscard]] std::uint64_t memory() const override {
     return batch_ == nullptr ? 0 : 1;
@@ -237,14 +238,15 @@ public:
   }
   void buffer(std::uint32_t binding, const BufferPlace &place) override {
     const bool bound = place.size != 0;
-    buffers_.at(count_) = {.buffer = bound ? place.buffer : VK_NULL_HANDLE,
+    buffers_.at(count_) = {.buffer = bound ? place.buffer : nothing_.buffer(DescriptorLayout::type(binding)),
                            .offset = bound ? place.offset : 0,
                            .range = bound ? place.size : VK_WHOLE_SIZE};
     add(binding).pBufferInfo = &buffers_.at(count_);
     ++count_;
   }
   void texels(std::uint32_t binding, const BufferPlace &place, VkFormat format) override {
-    texels_.at(count_) = place.size == 0 ? VK_NULL_HANDLE : batch_->view(place, format);
+    texels_.at(count_) =
+        place.size == 0 ? nothing_.texels(DescriptorLayout::type(binding)) : batch_->view(place, format);
     add(binding).pTexelBufferView = &texels_.at(count_);
     ++count_;
   }
@@ -289,6 +291,7 @@ private:
   const GpuDevice &device_;
   const DescriptorLayout &layout_;
   GpuStream &stream_;
+  const NothingBound &nothing_;
   VkDescriptorSet set_ = VK_NULL_HANDLE;
   std::uint32_t count_ = 0;
   std::array<VkWriteDescriptorSet, DescriptorLayout::kBindings> writes_{};
@@ -302,12 +305,14 @@ private:
 
 } // namespace
 
-std::unique_ptr<DescriptorSets>
-make_descriptor_sets(const GpuDevice &device, const DescriptorLayout &layout, GpuStream &stream) {
+std::unique_ptr<DescriptorSets> make_descriptor_sets(const GpuDevice &device,
+                                                     const DescriptorLayout &layout,
+                                                     GpuStream &stream,
+                                                     const NothingBound &nothing) {
   if (uses_descriptor_buffers(device.shader_use())) {
     return std::make_unique<DescriptorBuffers>(device, layout, stream);
   }
-  return std::make_unique<PooledSets>(device, layout, stream);
+  return std::make_unique<PooledSets>(device, layout, stream, nothing);
 }
 
 } // namespace switchport::nvn

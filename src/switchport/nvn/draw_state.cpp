@@ -107,6 +107,19 @@ std::uint8_t input_topology(std::uint32_t primitive) {
   }
 }
 
+bool is_strip(VkPrimitiveTopology topology) {
+  switch (topology) {
+  case VK_PRIMITIVE_TOPOLOGY_LINE_STRIP:
+  case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP:
+  case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN:
+  case VK_PRIMITIVE_TOPOLOGY_LINE_STRIP_WITH_ADJACENCY:
+  case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP_WITH_ADJACENCY:
+    return true;
+  default:
+    return false;
+  }
+}
+
 template <typename Values, typename Command> void store(Values &values, const Command &command) {
   for (std::uint32_t i = 0; i < command.count && command.first + i < values.size(); ++i) {
     values.at(command.first + i) = trailing(command)[i];
@@ -526,29 +539,51 @@ void DrawState::apply_blend(VkCommandBuffer commands, const TargetShape &targets
   }
 }
 
+VertexLayout DrawState::gather_vertices() const {
+  VertexLayout layout{};
+  for (std::uint32_t location = 0; location < attribute_count_; ++location) {
+    const VertexAttributeRecord &attribute = attributes_.at(location);
+    const VkFormat format = format_info(static_cast<NVNformat>(attribute.format)).vulkan;
+    if (format != VK_FORMAT_UNDEFINED && attribute.stream < kVertexStreams) {
+      const VertexStreamRecord &from = streams_.at(attribute.stream);
+      layout.attributes.at(location) = {.format = format, .offset = attribute.offset, .stream = attribute.stream};
+      layout.streams.at(attribute.stream) = {.stride = from.stride, .divisor = from.divisor};
+      layout.used |= 1U << attribute.stream;
+    }
+  }
+  return layout;
+}
+
+const VertexLayout *DrawState::vertices() {
+  if (sets_vertices_) {
+    return nullptr;
+  }
+  if ((dirty_ & kVertex) != 0) {
+    vertices_ = gather_vertices();
+  }
+  return &vertices_;
+}
+
 void DrawState::apply_vertex(VkCommandBuffer commands) const {
+  const VertexLayout layout = gather_vertices();
   std::array<VkVertexInputBindingDescription2EXT, kVertexStreams> bindings{};
   std::array<VkVertexInputAttributeDescription2EXT, kVertexAttributes> attributes{};
   std::uint32_t binding_count = 0;
   std::uint32_t attribute_count = 0;
-  std::uint32_t used = 0;
-  for (std::uint32_t location = 0; location < attribute_count_; ++location) {
-    const VertexAttributeRecord &attribute = attributes_.at(location);
-    const VkFormat format = format_info(static_cast<NVNformat>(attribute.format)).vulkan;
-    if (format == VK_FORMAT_UNDEFINED || attribute.stream >= kVertexStreams) {
-      continue;
+  for (std::uint32_t location = 0; location < kVertexAttributes; ++location) {
+    const VertexLayout::Attribute &attribute = layout.attributes.at(location);
+    if (attribute.format != VK_FORMAT_UNDEFINED) {
+      attributes.at(attribute_count++) = {.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT,
+                                          .pNext = nullptr,
+                                          .location = location,
+                                          .binding = attribute.stream,
+                                          .format = attribute.format,
+                                          .offset = attribute.offset};
     }
-    attributes.at(attribute_count++) = {.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT,
-                                        .pNext = nullptr,
-                                        .location = location,
-                                        .binding = attribute.stream,
-                                        .format = format,
-                                        .offset = attribute.offset};
-    used |= 1U << attribute.stream;
   }
   for (std::uint32_t stream = 0; stream < kVertexStreams; ++stream) {
-    if ((used >> stream & 1) != 0) {
-      const VertexStreamRecord &from = streams_.at(stream);
+    if ((layout.used >> stream & 1) != 0) {
+      const VertexLayout::Stream &from = layout.streams.at(stream);
       bindings.at(binding_count++) = {.sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT,
                                       .pNext = nullptr,
                                       .binding = stream,
@@ -565,7 +600,9 @@ void DrawState::apply(VkCommandBuffer commands, const TargetShape &targets, std:
   if (primitive != applied_primitive_ || (dirty_ & kTopology) != 0) {
     applied_primitive_ = primitive;
     vkCmdSetPrimitiveTopology(commands, topology(primitive));
-    vkCmdSetPrimitiveRestartEnable(commands, flag(restart_.enable != 0));
+    // Lists cannot restart without VK_EXT_primitive_topology_list_restart.
+    vkCmdSetPrimitiveRestartEnable(commands,
+                                   flag(restart_.enable != 0 && (sets_vertices_ || is_strip(topology(primitive)))));
     if (!has_pipelines_) {
       vkCmdSetPatchControlPointsEXT(commands, std::max(patch_size_, 1U));
       vkCmdSetTessellationDomainOriginEXT(commands, VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
@@ -586,7 +623,7 @@ void DrawState::apply(VkCommandBuffer commands, const TargetShape &targets, std:
   if ((dirty_ & kBlend) != 0) {
     apply_blend(commands, targets);
   }
-  if ((dirty_ & kVertex) != 0) {
+  if (sets_vertices_ && (dirty_ & kVertex) != 0) {
     apply_vertex(commands);
   }
   dirty_ = 0;

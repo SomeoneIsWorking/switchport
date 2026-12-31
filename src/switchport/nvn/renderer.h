@@ -5,6 +5,7 @@
 #include "switchport/nvn/frame_sample.h"
 #include "switchport/nvn/frame_trace.h"
 #include "switchport/nvn/image_addresses.h"
+#include "switchport/nvn/nothing_bound.h"
 #include "switchport/nvn/pipelines.h"
 #include "switchport/nvn/render_pass.h"
 #include "switchport/nvn/texture_probe.h"
@@ -141,6 +142,7 @@ private:
   FrameSample sample_;
   RenderPass pass_;
   ImageStore images_;
+  NothingBound nothing_;
   ShaderStore shaders_;
   Bindings bindings_;
   Transfers transfers_;

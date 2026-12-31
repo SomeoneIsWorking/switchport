@@ -24,8 +24,10 @@ std::string_view title_of(ShaderUse way) {
     return "Shader objects and descriptor sets";
   case ShaderUse::Pipelines:
     return "Pipelines and descriptor sets";
-  default:
+  case ShaderUse::Plain:
     return "The plain way";
+  default:
+    return "The narrow way";
   }
 }
 
@@ -86,24 +88,24 @@ void try_way(const GpuDevice &device, const Line &line) {
 }
 
 /// The renderer's own parts at work, with results that are looked at.
-void try_plain(const Line &line) {
-  const GpuDevice device({}, ShaderUse::Plain, DriverNeeds::Renderer);
-  if (device.shader_use() != ShaderUse::Plain) {
-    line(std::format("RESULT {}: not possible, the driver lacks what it needs", title_of(ShaderUse::Plain)));
+void try_plain(ShaderUse way, const Line &line) {
+  const GpuDevice device({}, way, DriverNeeds::Renderer);
+  if (device.shader_use() != way) {
+    line(std::format("RESULT {}: not possible, the driver lacks what it needs", title_of(way)));
     return;
   }
-  line(std::format("{}:", title_of(ShaderUse::Plain)));
+  line(std::format("{}:", title_of(way)));
   const DescriptorLayout layout(device);
   PlainTrial trial(device, layout);
   for (const PlainTrial::Work work : PlainTrial::kWorks) {
     line(std::format("  trying {}", PlainTrial::name_of(work)));
     if (const std::string wrong = trial.wrong_with(work); !wrong.empty()) {
-      line(std::format("RESULT {}: FAIL, {}: {}", title_of(ShaderUse::Plain), PlainTrial::name_of(work), wrong));
+      line(std::format("RESULT {}: FAIL, {}: {}", title_of(way), PlainTrial::name_of(work), wrong));
       return;
     }
     line("  pass");
   }
-  line(std::format("RESULT {}: pass, {} pipelines", title_of(ShaderUse::Plain), trial.pipelines()));
+  line(std::format("RESULT {}: pass, {} pipelines", title_of(way), trial.pipelines()));
 }
 
 /// Another way's failure must not keep this one from being tried.
@@ -141,9 +143,11 @@ void report_card(const Line &line) {
       try_way(device, line);
     });
   }
-  guarded(ShaderUse::Plain, line, [&] {
-    try_plain(line);
-  });
+  for (const ShaderUse way : {ShaderUse::Plain, ShaderUse::Narrow}) {
+    guarded(way, line, [&] {
+      try_plain(way, line);
+    });
+  }
   line("End of the trial");
 }
 

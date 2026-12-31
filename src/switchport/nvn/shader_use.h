@@ -16,10 +16,18 @@ enum class ShaderUse : std::uint8_t {
   Pipelines,
   /// Pipelines that hold more of the state, and a copy of the program's memory: only what `plain_card.h` allows.
   Plain,
+  /// As `Plain`, with the vertices' layout in the pipeline and stand-ins for what is not bound: for a driver on top of
+  /// another interface, as on a Mac.
+  Narrow,
 };
 
 [[nodiscard]] constexpr bool uses_pipelines(ShaderUse use) {
-  return use == ShaderUse::Pipelines || use == ShaderUse::Plain;
+  return use != ShaderUse::Objects && use != ShaderUse::ObjectsAndSets;
+}
+
+/// Whether pipelines hold `FixedState` and the program's memory is copied.
+[[nodiscard]] constexpr bool is_plain(ShaderUse use) {
+  return use == ShaderUse::Plain || use == ShaderUse::Narrow;
 }
 
 /// Whether sets of descriptors are bytes in a buffer; the others come from pools.
@@ -35,13 +43,16 @@ enum class ShaderUse : std::uint8_t {
     return "objects-sets";
   case ShaderUse::Pipelines:
     return "pipelines";
-  default:
+  case ShaderUse::Plain:
     return "plain";
+  default:
+    return "narrow";
   }
 }
 
 [[nodiscard]] constexpr std::optional<ShaderUse> shader_use_named(std::string_view name) {
-  for (const ShaderUse use : {ShaderUse::Objects, ShaderUse::ObjectsAndSets, ShaderUse::Pipelines, ShaderUse::Plain}) {
+  for (const ShaderUse use :
+       {ShaderUse::Objects, ShaderUse::ObjectsAndSets, ShaderUse::Pipelines, ShaderUse::Plain, ShaderUse::Narrow}) {
     if (name == name_of(use)) {
       return use;
     }

@@ -31,7 +31,7 @@ struct FixedState {
   /// With every way that has pipelines: AMD's and Intel's drivers on Windows cannot set these while drawing.
   VkLogicOp logic_op = VK_LOGIC_OP_COPY;
   std::uint32_t patch_size = 1;
-  /// Only for `ShaderUse::Plain`, whose drivers may lack VK_EXT_extended_dynamic_state3.
+  /// Only where `is_plain`, whose drivers may lack VK_EXT_extended_dynamic_state3.
   VkBool32 near_is_minus_w = VK_FALSE;
   VkPolygonMode polygon_mode = VK_POLYGON_MODE_FILL;
   VkBool32 depth_clamp = VK_FALSE;
@@ -44,13 +44,35 @@ struct FixedState {
 };
 static_assert(std::has_unique_object_representations_v<FixedState>, "it is compared and hashed as bytes");
 
+/// Where the vertex shader's inputs come from.
+struct VertexLayout {
+  struct Attribute {
+    /// Undefined for an input that is not fed.
+    VkFormat format;
+    std::uint32_t offset;
+    std::uint32_t stream;
+  };
+  struct Stream {
+    std::uint32_t stride;
+    std::uint32_t divisor;
+  };
+  /// By location; none feeds from a stream past the last.
+  std::array<Attribute, kVertexAttributes> attributes;
+  /// Zeros for a stream nothing feeds from.
+  std::array<Stream, kVertexStreams> streams;
+  /// A bit for each stream something feeds from.
+  std::uint32_t used;
+};
+static_assert(std::has_unique_object_representations_v<VertexLayout>, "it is compared and hashed as bytes");
+
 [[nodiscard]] VkPrimitiveTopology topology(std::uint32_t primitive);
 
 /// NVN's fixed-function state: it lasts from command buffer to command buffer, and `apply` gives Vulkan what changed.
 class DrawState {
 public:
   /// `apply` sets every state but what a pipeline holds with this use.
-  explicit DrawState(ShaderUse use) : has_pipelines_(uses_pipelines(use)), sets_most_(use != ShaderUse::Plain) {
+  explicit DrawState(ShaderUse use)
+      : has_pipelines_(uses_pipelines(use)), sets_most_(!is_plain(use)), sets_vertices_(use != ShaderUse::Narrow) {
     // Programs draw before they ever set a scissor.
     scissors_.fill({.x = 0, .y = 0, .width = kLargestTarget, .height = kLargestTarget});
   }
@@ -68,6 +90,8 @@ public:
   void apply(VkCommandBuffer commands, const TargetShape &targets, std::uint32_t primitive);
   /// What the pipeline of the next draw holds; ask before `apply`.
   [[nodiscard]] const FixedState &fixed(const TargetShape &targets, std::uint32_t primitive);
+  /// The same for its vertices; null where they are set while drawing.
+  [[nodiscard]] const VertexLayout *vertices();
   [[nodiscard]] ShaderState shader_state(const TargetShape &targets, std::uint32_t primitive) const;
   [[nodiscard]] VkRect2D scissor(std::uint32_t index) const;
   [[nodiscard]] const Viewport &viewport() const {
@@ -110,11 +134,14 @@ private:
   void apply_stencil_values(VkCommandBuffer commands) const;
   void apply_blend(VkCommandBuffer commands, const TargetShape &targets) const;
   [[nodiscard]] FixedState gather_fixed(const TargetShape &targets) const;
+  [[nodiscard]] VertexLayout gather_vertices() const;
   void apply_vertex(VkCommandBuffer commands) const;
 
   bool has_pipelines_;
   bool sets_most_;
+  bool sets_vertices_;
   FixedState fixed_{};
+  VertexLayout vertices_{};
   std::uint32_t dirty_ = kAll;
   NVNwindowOriginMode origin_ = NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
   NVNdepthMode depth_mode_ = NVN_DEPTH_MODE_NEAR_IS_MINUS_W;

@@ -59,7 +59,8 @@ PlainTrial::PlainTrial(const GpuDevice &device, const DescriptorLayout &layout)
     : device_(device), layout_(layout), pools_(device),
       pool_(pools_.create(
           pages_.data(), kPoolBytes, NVN_MEMORY_POOL_FLAGS_CPU_CACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED)),
-      stream_(device, timeline_, {}), sets_(make_descriptor_sets(device, layout, stream_)), pipelines_(device, layout),
+      stream_(device, timeline_, {}), nothing_(device, stream_),
+      sets_(make_descriptor_sets(device, layout, stream_, nothing_)), pipelines_(device, layout),
       add_(make_shader(trial_shaders::kCopy)), vertices_(make_shader(trial_shaders::kQuad)),
       shade_(make_shader(trial_shaders::kShade)) {
   make_picture();
@@ -335,11 +336,13 @@ void PlainTrial::draw() {
   std::array<const ShaderVariant *, 5> shaders{};
   shaders.at(NVN_SHADER_STAGE_VERTEX) = &vertices_;
   shaders.at(NVN_SHADER_STAGE_FRAGMENT) = &shade_;
-  vkCmdBindPipeline(
-      commands,
-      VK_PIPELINE_BIND_POINT_GRAPHICS,
-      pipelines_.graphics(
-          shaders, target_, NVN_DRAW_PRIMITIVE_TRIANGLES, state_.fixed(target_, NVN_DRAW_PRIMITIVE_TRIANGLES)));
+  vkCmdBindPipeline(commands,
+                    VK_PIPELINE_BIND_POINT_GRAPHICS,
+                    pipelines_.graphics(shaders,
+                                        target_,
+                                        NVN_DRAW_PRIMITIVE_TRIANGLES,
+                                        state_.fixed(target_, NVN_DRAW_PRIMITIVE_TRIANGLES),
+                                        state_.vertices()));
   state_.apply(commands, target_, NVN_DRAW_PRIMITIVE_TRIANGLES);
   vkCmdBindVertexBuffers(commands, 0, 1, &corners.buffer, &corners.offset);
   vkCmdDraw(commands, 6, 1, 0, 0);

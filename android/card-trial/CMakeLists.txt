@@ -25,6 +25,7 @@ add_library(cardtrial SHARED
   "${NVN}/formats.cpp"
   "${NVN}/gpu_device.cpp"
   "${NVN}/gpu_stream.cpp"
+  "${NVN}/nothing_bound.cpp"
   "${NVN}/pipelines.cpp"
   "${NVN}/plain_card.cpp"
   "${NVN}/plain_trial.cpp"

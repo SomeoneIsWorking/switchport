@@ -89,7 +89,8 @@ Renderer::Renderer(const GpuDevice &device, Timeline &timeline)
                                                                            [this] {
                                                                              pass_.leave();
                                                                            }),
-      shaders_(device, layout_), bindings_(device, layout_, stream_, pools_, images_, shaders_, trace_, sample_),
+      nothing_(device, stream_), shaders_(device, layout_),
+      bindings_(device, layout_, stream_, nothing_, pools_, images_, shaders_, trace_, sample_),
       transfers_(stream_, pools_, images_), probe_(stream_, images_), state_(device.shader_use()) {
   if (uses_pipelines(device.shader_use())) {
     pipelines_.emplace(device, layout_);
@@ -382,8 +383,8 @@ bool Renderer::bind_shaders(const std::array<Bindings::Set, kStages> &sets, std:
     changed = changed || shaders.at(stage) != bound_shaders_.at(stage);
   }
   if (pipelines_) {
-    VkPipeline pipeline =
-        pipelines_->graphics(shaders, pass_.shape(), primitive, state_.fixed(pass_.shape(), primitive));
+    VkPipeline pipeline = pipelines_->graphics(
+        shaders, pass_.shape(), primitive, state_.fixed(pass_.shape(), primitive), state_.vertices());
     if (pipeline == VK_NULL_HANDLE) {
       return false;
     }
@@ -508,6 +509,7 @@ void Renderer::bind_vertex_buffers() {
       offsets.at(i) = place->offset;
       sizes.at(i) = std::min(range.size, place->left());
     } else {
+      buffers.at(i) = nothing_.buffer();
       sizes.at(i) = VK_WHOLE_SIZE;
     }
   }

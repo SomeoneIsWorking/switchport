@@ -24,6 +24,8 @@ static_assert(std::has_unique_object_representations_v<PipelineState>, "it is co
 struct PipelineKey {
   std::array<VkShaderModule, kStages> shaders{};
   PipelineState state;
+  /// One of `Pipelines::layouts_`, or null where vertices are set while drawing.
+  const VertexLayout *vertices = nullptr;
   bool operator==(const PipelineKey &other) const;
 };
 struct PipelineKeyHash {

@@ -2,6 +2,7 @@
 
 #include "switchport/nvn/descriptor_layout.h"
 #include "switchport/nvn/gpu_stream.h"
+#include "switchport/nvn/nothing_bound.h"
 
 #include <array>
 #include <cstdint>
@@ -63,7 +64,9 @@ public:
   bind(VkCommandBuffer commands, VkPipelineBindPoint point, std::uint32_t number, std::uint64_t set) const = 0;
 };
 
-[[nodiscard]] std::unique_ptr<DescriptorSets>
-make_descriptor_sets(const GpuDevice &device, const DescriptorLayout &layout, GpuStream &stream);
+[[nodiscard]] std::unique_ptr<DescriptorSets> make_descriptor_sets(const GpuDevice &device,
+                                                                   const DescriptorLayout &layout,
+                                                                   GpuStream &stream,
+                                                                   const NothingBound &nothing);
 
 } // namespace switchport::nvn

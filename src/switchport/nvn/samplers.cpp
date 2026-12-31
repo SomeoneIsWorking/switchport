@@ -3,6 +3,8 @@
 #include "switchport/memory/content_hash.h"
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 
 namespace switchport::nvn {
 
@@ -23,6 +25,20 @@ VkSamplerAddressMode address_mode(std::uint8_t wrap) {
   default:
     return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
   }
+}
+
+/// The nearest of the three every driver has.
+VkBorderColor plain_border(const SamplerState &state) {
+  constexpr float kHalf = 0.5F;
+  std::array<float, 4> color{};
+  std::memcpy(color.data(), state.border.data(), sizeof(color));
+  // A comparison only looks at the first.
+  const bool compares = state.compare_mode == NVN_COMPARE_MODE_COMPARE_R_TO_TEXTURE;
+  if (!compares && color[3] < kHalf) {
+    return VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+  }
+  const float light = compares ? color[0] : (color[0] + color[1] + color[2]) / 3;
+  return light < kHalf ? VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK : VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
 }
 
 } // namespace
@@ -67,7 +83,8 @@ VkSampler SamplerStore::create(const SamplerState &state) const {
                                                    .pNext = nullptr,
                                                    .reductionMode =
                                                        static_cast<VkSamplerReductionMode>(state.reduction)};
-  const bool has_border = std::ranges::find(state.wrap, NVN_WRAP_MODE_CLAMP_TO_BORDER) != state.wrap.end();
+  const bool reaches_border = std::ranges::find(state.wrap, NVN_WRAP_MODE_CLAMP_TO_BORDER) != state.wrap.end();
+  const bool has_border = reaches_border && device_.shader_use() != ShaderUse::Narrow;
   if (has_border && state.reduction != NVN_SAMPLER_REDUCTION_AVERAGE) {
     border.pNext = &reduction;
   }
@@ -78,6 +95,9 @@ VkSampler SamplerStore::create(const SamplerState &state) const {
     info.borderColor = VK_BORDER_COLOR_FLOAT_CUSTOM_EXT;
   } else if (state.reduction != NVN_SAMPLER_REDUCTION_AVERAGE) {
     info.pNext = &reduction;
+  }
+  if (reaches_border && !has_border) {
+    info.borderColor = plain_border(state);
   }
   info.magFilter = state.mag_filter == NVN_MAG_FILTER_LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
   info.minFilter = smooth ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;

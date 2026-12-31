@@ -17,22 +17,25 @@ namespace switchport::nvn {
 namespace {
 
 constexpr std::array kDeviceExtensions = {
-    VK_EXT_ROBUSTNESS_2_EXTENSION_NAME,
     VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME,
+    VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME,
+    VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME,
+    VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+};
+/// What every way but `ShaderUse::Narrow` has as well.
+constexpr std::array kFullExtensions = {
+    VK_EXT_ROBUSTNESS_2_EXTENSION_NAME,
     VK_EXT_DEPTH_CLIP_ENABLE_EXTENSION_NAME,
     VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME,
     VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME,
     VK_EXT_PRIMITIVE_TOPOLOGY_LIST_RESTART_EXTENSION_NAME,
-    VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME,
-    VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME,
-    VK_KHR_SWAPCHAIN_EXTENSION_NAME,
 };
 /// `ShaderUse` says for what; the last group is all that `ShaderUse::Plain` asks for beyond the others.
 constexpr std::array kObjectsExtensions = {VK_EXT_SHADER_OBJECT_EXTENSION_NAME};
 constexpr std::array kDescriptorBufferExtensions = {VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME};
 constexpr std::array kPipelinesExtensions = {VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME};
 constexpr std::array kPlainExtensions = {VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME};
-/// `SharedPages` says for what; `ShaderUse::Plain` needs neither.
+/// `SharedPages` says for what; a way that `is_plain` needs neither.
 constexpr std::array kPlacedPagesExtensions = {VK_KHR_MAP_MEMORY_2_EXTENSION_NAME,
                                                VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME};
 constexpr std::array kFaultExtensions = {VK_EXT_DEVICE_FAULT_EXTENSION_NAME};
@@ -164,11 +167,6 @@ bool has_extensions(VkPhysicalDevice device) {
     if (!has(found, name)) {
       missing.append(" ").append(name);
     }
-  }
-  const bool shares = has_all(found, kPlacedPagesExtensions) || has_all(found, kImportedPagesExtensions);
-  if (!has_all(found, kPlainExtensions) &&
-      !(has_all(found, kObjectsExtensions) && has_all(found, kDescriptorBufferExtensions) && shares)) {
-    missing.append(" ").append(kObjectsExtensions.front());
   }
   if (!missing.empty()) {
     VkPhysicalDeviceProperties properties;
@@ -311,7 +309,7 @@ void GpuDevice::create_device(DriverNeeds needs) {
   // Everything these structures name is wanted wherever the driver has it.
   FeatureChain features;
   vkGetPhysicalDeviceFeatures2(physical_, &features.base);
-  const std::vector<VkExtensionProperties> found = extensions_of(physical_);
+  std::vector<VkExtensionProperties> found = extensions_of(physical_);
   const bool objects = has_all(found, kObjectsExtensions) && features.shader_object.shaderObject != VK_FALSE;
   const bool descriptor_buffers =
       has_all(found, kDescriptorBufferExtensions) && features.descriptor_buffer.descriptorBuffer != VK_FALSE;
@@ -319,37 +317,47 @@ void GpuDevice::create_device(DriverNeeds needs) {
   const bool places = has_all(found, kPlacedPagesExtensions) && features.placed_maps.memoryMapPlaced != VK_FALSE &&
                       features.placed_maps.memoryUnmapReserve != VK_FALSE;
   const bool shares = places || has_all(found, kImportedPagesExtensions);
-  const bool plain = has_all(found, kPlainExtensions) && features.has_plain_state();
+  const bool full = has_all(found, kFullExtensions) && features.robustness.nullDescriptor != VK_FALSE;
+  const bool plain = full && has_all(found, kPlainExtensions) && features.has_plain_state();
   // The pipelines a trial makes for these ways hold all state themselves.
-  const bool own_state = trial && shader_use_ != ShaderUse::Plain;
+  const bool own_state = trial && !is_plain(shader_use_);
   const auto can = [&](ShaderUse use) {
     switch (use) {
     case ShaderUse::Objects:
-      return objects && descriptor_buffers && (shares || trial);
+      return objects && descriptor_buffers && ((shares && full) || trial);
     case ShaderUse::ObjectsAndSets:
-      return objects && (shares || trial);
+      return objects && ((shares && full) || trial);
     case ShaderUse::Pipelines:
       return trial || (plain && shares && has_all(found, kPipelinesExtensions) && features.has_all_state());
-    default:
+    case ShaderUse::Plain:
       return plain;
+    default:
+      return true;
     }
   };
   if (!can(shader_use_)) {
-    shader_use_ = shader_use_ != ShaderUse::Plain && can(ShaderUse::Plain) ? ShaderUse::Plain : ShaderUse::Objects;
+    shader_use_ = can(ShaderUse::Plain)     ? ShaderUse::Plain
+                  : can(ShaderUse::Objects) ? ShaderUse::Objects
+                                            : ShaderUse::Narrow;
   }
   if (shader_use_ == ShaderUse::Objects && avoids_object_buffers_) {
     shader_use_ = ShaderUse::ObjectsAndSets;
   }
-  if (!can(shader_use_) || (!trial && features.robustness.nullDescriptor == VK_FALSE)) {
-    const std::string_view lacks = features.robustness.nullDescriptor == VK_FALSE ? "nullDescriptor"
-                                   : !features.has_plain_state()                  ? "vertexInputDynamicState"
-                                                                                  : "shaderObject";
-    throw std::runtime_error(std::format("the graphics driver lacks what the port draws with ({}): update it", lacks));
+  if (shader_use_ == ShaderUse::Narrow) {
+    // Nor does it use them where the driver has them.
+    std::erase_if(found, [](const VkExtensionProperties &extension) {
+      return std::ranges::any_of(kFullExtensions, [&extension](std::string_view name) {
+        return name == extension.extensionName;
+      });
+    });
   }
   std::vector<const char *> extensions;
-  std::ranges::copy_if(kDeviceExtensions, std::back_inserter(extensions), [&found](const char *name) {
-    return has(found, name);
-  });
+  for (const std::span<const char *const> names :
+       {std::span<const char *const>(kDeviceExtensions), std::span<const char *const>(kFullExtensions)}) {
+    std::ranges::copy_if(names, std::back_inserter(extensions), [&found](const char *name) {
+      return has(found, name);
+    });
+  }
   leave_out_missing(features, found);
   const auto add = [&extensions](std::span<const char *const> names) {
     extensions.insert(extensions.end(), names.begin(), names.end());
@@ -364,7 +372,7 @@ void GpuDevice::create_device(DriverNeeds needs) {
   } else {
     features.leave_out(features.descriptor_buffer);
   }
-  if (uses_pipelines(shader_use_) && !own_state) {
+  if (uses_pipelines(shader_use_) && shader_use_ != ShaderUse::Narrow && !own_state) {
     add(kPlainExtensions);
   } else {
     features.leave_out(features.dynamic_vertices);
@@ -375,7 +383,7 @@ void GpuDevice::create_device(DriverNeeds needs) {
     features.leave_out(features.dynamic3);
   }
   lucent::info("gpu", "shaders are used as {}", name_of(shader_use_));
-  if (shader_use_ == ShaderUse::Plain || !shares) {
+  if (is_plain(shader_use_) || !shares) {
     shared_pages_ = SharedPages::None;
   } else if (places) {
     shared_pages_ = SharedPages::Placed;
@@ -394,7 +402,7 @@ void GpuDevice::create_device(DriverNeeds needs) {
   } else {
     features.leave_out(features.fault);
   }
-  marks_commands_ = shader_use_ != ShaderUse::Plain && has_all(found, kMarkExtensions);
+  marks_commands_ = !is_plain(shader_use_) && has_all(found, kMarkExtensions);
   if (marks_commands_) {
     add(kMarkExtensions);
   }
@@ -411,7 +419,7 @@ void GpuDevice::create_device(DriverNeeds needs) {
   if (constexpr std::array kPortability{"VK_KHR_portability_subset"}; has_all(found, kPortability)) {
     add(kPortability);
   }
-  if (shader_use_ == ShaderUse::Plain) {
+  if (is_plain(shader_use_)) {
     PlainCard::limit(features.base.features);
     PlainCard::limit(features.vulkan11);
     PlainCard::limit(features.vulkan12);
@@ -470,6 +478,7 @@ std::vector<DriverExtension> GpuDevice::extensions() const {
   add(kPlacedPagesExtensions, "one way to share the program's memory");
   add(kImportedPagesExtensions, "the other way to share the program's memory");
   add(kDeviceExtensions, "always needed");
+  add(kFullExtensions, "for every way but the narrow one");
   add(kFaultExtensions, "says why a card was lost");
   return all;
 }

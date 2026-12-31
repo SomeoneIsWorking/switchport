@@ -13,8 +13,8 @@
 
 namespace switchport::nvn {
 
-/// Tries `ShaderUse::Plain` with the renderer's own parts: memory pools with their copies, pipelines, descriptor sets
-/// and drawing state. Unlike `TrialBench`, it looks at what the card made.
+/// Tries a way that `is_plain` with the renderer's own parts: memory pools with their copies, pipelines, descriptor
+/// sets and drawing state. Unlike `TrialBench`, it looks at what the card made.
 class PlainTrial {
 public:
   enum class Work : std::uint8_t {
@@ -28,7 +28,7 @@ public:
   static constexpr std::array kWorks{Work::ShareMemory, Work::DrawVertices, Work::Blend, Work::MaskChannels};
   [[nodiscard]] static std::string_view name_of(Work work);
 
-  /// The device must be open for `ShaderUse::Plain`.
+  /// The device must be open for a way that `is_plain`.
   PlainTrial(const GpuDevice &device, const DescriptorLayout &layout);
   ~PlainTrial();
   PlainTrial(const PlainTrial &) = delete;
@@ -88,9 +88,10 @@ private:
   Pool *pool_;
   /// Before the parts that end with its last batch.
   GpuStream stream_;
+  NothingBound nothing_;
   std::unique_ptr<DescriptorSets> sets_;
   Pipelines pipelines_;
-  DrawState state_{ShaderUse::Plain};
+  DrawState state_{device_.shader_use()};
   TargetShape target_{};
   ShaderVariant add_;
   ShaderVariant vertices_;

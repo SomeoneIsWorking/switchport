@@ -148,17 +148,18 @@ private:
 Bindings::Bindings(const GpuDevice &device,
                    const DescriptorLayout &layout,
                    GpuStream &stream,
+                   NothingBound &nothing,
                    PoolStore &pools,
                    ImageStore &images,
                    ShaderStore &shaders,
                    FrameTrace &trace,
                    FrameSample &sample)
     : device_(device), stream_(stream), pools_(pools), images_(images), shaders_(shaders), trace_(trace),
-      sample_(sample), sets_(make_descriptor_sets(device, layout, stream)), samplers_(device),
-      no_sampler_(samplers_.intern({})->handle),
+      sample_(sample), sets_(make_descriptor_sets(device, layout, stream, nothing)), samplers_(device),
+      no_sampler_(samplers_.intern({})->handle), nothing_(nothing),
       own_set_bytes_(layout.offset(kLastOwnBinding) + layout.descriptor_bytes(kLastOwnBinding)) {
-  nothing_.sampler = no_sampler_;
-  sets_->prepare(nothing_);
+  null_texture_.sampler = no_sampler_;
+  sets_->prepare(null_texture_);
 }
 
 void Bindings::forget() {
@@ -523,6 +524,13 @@ void Bindings::describe_texels(const ShaderResource &resource, const TextureDesc
   sets_->texels(resource.binding, held, format_info(format_of(texture)).vulkan);
 }
 
+void Bindings::describe_nothing(const ShaderResource &resource) {
+  PreparedTexture nothing = null_texture_;
+  // Only sets that `prepare` does nothing for are made with stand-ins.
+  nothing.view = nothing_.sampled(resource.read_kind);
+  sets_->texture(resource.binding, nothing);
+}
+
 void Bindings::describe_texture(const Stage &stage, const ShaderResource &resource) {
   const std::uint64_t handle = handle_of(stage, resource);
   if (stand_in_ != nullptr && handle == replaced_handle_) {
@@ -536,7 +544,7 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
     if (is_buffer) {
       sets_->texels(resource.binding, {}, VK_FORMAT_UNDEFINED);
     } else {
-      sets_->texture(resource.binding, nothing_);
+      describe_nothing(resource);
     }
     return;
   }
@@ -546,7 +554,7 @@ void Bindings::describe_texture(const Stage &stage, const ShaderResource &resour
   }
   if (!can_read(*texture, resource.read_kind)) {
     trace_.line("    texture {} is of another kind than the shader reads", resource.binding);
-    sets_->texture(resource.binding, nothing_);
+    describe_nothing(resource);
     return;
   }
   TextureInfo &what = *texture->texture;
@@ -596,7 +604,7 @@ void Bindings::describe_image(const Stage &stage, const ShaderResource &resource
     if (is_buffer) {
       sets_->texels(resource.binding, {}, VK_FORMAT_UNDEFINED);
     } else {
-      sets_->image(resource.binding, VK_NULL_HANDLE);
+      sets_->image(resource.binding, nothing_.storage(resource.read_kind));
     }
     return;
   }
