@@ -37,9 +37,9 @@ std::uint64_t now_nanoseconds() {
 
 } // namespace
 
-Scheduler::Scheduler(RunThread run_thread, StopCore stop_core, Timeline &timeline, bool free_cores)
-    : run_thread_(std::move(run_thread)), stop_core_(std::move(stop_core)), timeline_(timeline),
-      free_cores_(free_cores) {}
+Scheduler::Scheduler(RunThread run_thread, StopCore stop_core, EndCore end_core, Timeline &timeline, bool free_cores)
+    : run_thread_(std::move(run_thread)), stop_core_(std::move(stop_core)), end_core_(std::move(end_core)),
+      timeline_(timeline), free_cores_(free_cores) {}
 
 Scheduler::~Scheduler() {
   shut_down();
@@ -133,6 +133,8 @@ void Scheduler::core_loop(std::size_t core) {
       });
     }
   }
+  lock.unlock();
+  end_core_(core);
 }
 
 Thread *Scheduler::pick(std::size_t core) {

@@ -26,7 +26,12 @@ set(DYNARMIC_FRONTENDS "A64" CACHE STRING "" FORCE)
 set(DYNARMIC_TESTS OFF CACHE BOOL "" FORCE)
 set(DYNARMIC_USE_BUNDLED_EXTERNALS ON CACHE BOOL "" FORCE)
 set(DYNARMIC_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
-add_subdirectory(external/dynarmic EXCLUDE_FROM_ALL)
+if(APPLE)
+  set(SWITCHPORT_PROCESSOR "-framework Hypervisor")
+else()
+  add_subdirectory(external/dynarmic EXCLUDE_FROM_ALL)
+  set(SWITCHPORT_PROCESSOR dynarmic)
+endif()
 
 set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
@@ -73,11 +78,13 @@ foreach(library packages shaders)
     IMPORTED_LOCATION "${switchport_library}" IMPORTED_IMPLIB "${switchport_library}")
 endforeach()
 
+set(SWITCHPORT_ENTITLEMENTS "${CMAKE_CURRENT_SOURCE_DIR}/src/switchport/cpu/hypervisor.entitlements" CACHE INTERNAL "")
 file(GLOB_RECURSE SWITCHPORT_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/switchport/*.cpp")
 if(WIN32)
   list(FILTER SWITCHPORT_SOURCES EXCLUDE REGEX "_(posix|apple)\\.cpp$")
 elseif(APPLE)
-  list(FILTER SWITCHPORT_SOURCES EXCLUDE REGEX "(_windows|host_pages_posix)\\.cpp$")
+  # Apple's hypervisor runs the program's code in place of the translator.
+  list(FILTER SWITCHPORT_SOURCES EXCLUDE REGEX "(_windows|host_pages_posix|cpu/core)\\.cpp$")
 else()
   list(FILTER SWITCHPORT_SOURCES EXCLUDE REGEX "_(windows|apple)\\.cpp$")
 endif()
@@ -89,7 +96,7 @@ target_compile_definitions(switchport PRIVATE VK_NO_PROTOTYPES)
 target_compile_options(switchport PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(switchport
   PUBLIC lucent::lucent Vulkan::Headers
-  PRIVATE dynarmic opus astcdec-${SWITCHPORT_ASTC_CODE}-static SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS}
+  PRIVATE ${SWITCHPORT_PROCESSOR} opus astcdec-${SWITCHPORT_ASTC_CODE}-static SDL3::SDL3 Threads::Threads ${CMAKE_DL_LIBS}
           switchport_packages switchport_shaders)
 if(WIN32)
   # Translating code asks for millions of small pieces of memory, which the heap of Windows is slow at.
@@ -100,6 +107,16 @@ if(WIN32)
   add_subdirectory(external/mimalloc EXCLUDE_FROM_ALL)
   target_link_libraries(switchport PRIVATE mimalloc-static)
 endif()
+
+# macOS lets only a program signed for it use the hypervisor.
+function(switchport_sign target)
+  if(APPLE)
+    add_custom_command(
+      TARGET ${target} POST_BUILD
+      COMMAND codesign --force --sign - --entitlements "${SWITCHPORT_ENTITLEMENTS}" $<TARGET_FILE:${target}>
+      VERBATIM)
+  endif()
+endfunction()
 
 # Maintainer tools, built only when named.
 enable_testing()
@@ -115,6 +132,7 @@ add_test(NAME switchport_languages_test COMMAND switchport_languages_test)
 add_executable(switchport_program_test EXCLUDE_FROM_ALL tests/program_test.cpp)
 target_compile_options(switchport_program_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 target_link_libraries(switchport_program_test PRIVATE switchport)
+switchport_sign(switchport_program_test)
 add_test(NAME switchport_program_test COMMAND switchport_program_test)
 add_executable(switchport_code_history_test EXCLUDE_FROM_ALL tests/code_history_test.cpp)
 target_compile_options(switchport_code_history_test PRIVATE -Wall -Wextra -Wpedantic -Werror)

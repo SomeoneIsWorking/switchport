@@ -8,5 +8,5 @@ target_compile_options(try_mac PRIVATE -Wall -Wextra -Wpedantic -Werror -gline-t
 target_link_libraries(try_mac PRIVATE "-framework Hypervisor" Vulkan::Vulkan)
 add_custom_command(
   TARGET try_mac POST_BUILD
-  COMMAND codesign --force --sign - --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/hypervisor.entitlements" $<TARGET_FILE:try_mac>
+  COMMAND codesign --force --sign - --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/../../src/switchport/cpu/hypervisor.entitlements" $<TARGET_FILE:try_mac>
   VERBATIM)

@@ -1,5 +1,6 @@
 #include "switchport/memory/host_pages.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <format>
@@ -16,6 +17,8 @@ namespace {
 constexpr std::uint64_t kFreeBase = 0x7000000000;
 /// A page of an Apple processor, four of the console's.
 constexpr std::uint64_t kHostPage = 0x4000;
+/// So that giving back memory that was never used does not take much of it first.
+constexpr std::uint64_t kReleasedAtOnce = 0x1000000;
 
 void *pointer(std::uint64_t address) {
   return reinterpret_cast<void *>(address); // NOLINT(performance-no-int-to-ptr): guest addresses are host addresses
@@ -68,9 +71,13 @@ void decommit(std::uint64_t base, std::uint64_t size) {
   // The console's pages beside them keep the host pages at both ends.
   std::memset(pointer(base), 0, first - base);
   std::memset(pointer(last), 0, end - last);
-  void *mapped =
-      mmap(pointer(first), last - first, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
-  check(mapped == pointer(first), "decommit", first, last - first);
+  // The virtual machine shares the mapping, so it stays and only its pages go: they come back as zeros or as they are.
+  for (std::uint64_t part = first; part < last; part += kReleasedAtOnce) {
+    const std::uint64_t bytes = std::min(kReleasedAtOnce, last - part);
+    std::memset(pointer(part), 0, bytes);
+    check(madvise(pointer(part), bytes, MADV_FREE) == 0, "release", part, bytes);
+  }
+  check(mprotect(pointer(first), last - first, PROT_NONE) == 0, "decommit", first, last - first);
 }
 
 // A host page holds four of the console's, which may differ, so the port itself reaches all of them.

@@ -42,6 +42,9 @@ Process::Process(ProcessOptions options, ConnectPort connect_port)
                                                                      [this](std::size_t core) {
                                                                        cores_[core]->stop();
                                                                      },
+                                                                     [this](std::size_t core) {
+                                                                       cores_[core]->leave();
+                                                                     },
                                                                      timeline_,
                                                                      options.free_cores) {
   cpu::CoreEvents &events = *this;

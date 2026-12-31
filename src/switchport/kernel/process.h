@@ -158,7 +158,7 @@ private:
   ConnectPort connect_port_;
   memory::AddressSpace memory_;
   cpu::Exclusives exclusives_{kCoreCount};
-  cpu::TranslatedCode code_{exclusives_, memory_.code()};
+  cpu::TranslatedCode code_{exclusives_, memory_};
   std::array<std::unique_ptr<cpu::Core>, kCoreCount> cores_;
   std::array<Thread *, kCoreCount> current_{};
   Timeline timeline_;

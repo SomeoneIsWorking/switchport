@@ -177,8 +177,8 @@ Dynarmic::A64::UserConfig TranslatedCode::Translations::configure(std::size_t co
   return config;
 }
 
-TranslatedCode::TranslatedCode(Exclusives &exclusives, const memory::Range &code)
-    : translations_(std::make_unique<Translations>(exclusives, code)) {}
+TranslatedCode::TranslatedCode(Exclusives &exclusives, const memory::AddressSpace &memory)
+    : translations_(std::make_unique<Translations>(exclusives, memory.code())) {}
 
 TranslatedCode::~TranslatedCode() = default;
 
@@ -256,6 +256,8 @@ void Core::run() {
 void Core::stop() {
   translator_->jit.HaltExecution(kStop);
 }
+
+void Core::leave() {}
 
 std::uint64_t Core::x(std::size_t index) const {
   return translator_->jit.GetRegister(index);

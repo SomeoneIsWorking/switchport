@@ -64,6 +64,10 @@ public:
   [[nodiscard]] const Range &whole() const {
     return whole_;
   }
+  /// The parts of it this process holds.
+  [[nodiscard]] const std::vector<host::Reservation> &reserved() const {
+    return reserved_;
+  }
   [[nodiscard]] const Range &code() const {
     return code_;
   }

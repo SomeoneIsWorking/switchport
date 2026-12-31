@@ -2,7 +2,7 @@
 
 `tools/try_mac` is a small program of its own that tells what a Mac lets a console's ARM64 code do when it runs as it is. It needs no game and builds only
 on a Mac: `cmake -S tools/try_mac -B build/try_mac`, `cmake --build build/try_mac`, `build/try_mac/try_mac`. The build signs it ad hoc with the
-right to use Apple's hypervisor (`hypervisor.entitlements`).
+right to use Apple's hypervisor (`src/switchport/cpu/hypervisor.entitlements`).
 
 | It tries | Because |
 |---|---|

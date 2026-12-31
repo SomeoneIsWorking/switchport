@@ -54,9 +54,11 @@ private:
 };
 
 /// The program's ARM64 code as code of this machine, shared by all cores: what one core translated, the others run.
+/// On a Mac it runs as it is, in Apple's hypervisor (`core_apple.cpp`), and there is nothing to translate.
 class TranslatedCode {
 public:
-  TranslatedCode(Exclusives &exclusives, const memory::Range &code);
+  /// `memory` outlives it.
+  TranslatedCode(Exclusives &exclusives, const memory::AddressSpace &memory);
   ~TranslatedCode();
 
   /// Translates the block at a location, as the channel `first` logs it, without running it. False when it was there
@@ -95,6 +97,8 @@ public:
   void run();
   /// Makes `run` return soon. Callable from any thread.
   void stop();
+  /// The thread that ran the core ends or has no more use for it. Called on that thread.
+  void leave();
 
   [[nodiscard]] std::uint64_t x(std::size_t index) const;
   void set_x(std::size_t index, std::uint64_t value);

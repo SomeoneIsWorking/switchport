@@ -60,6 +60,19 @@ Measured on the ROG Ally with recorded first starts of Sparks of Hope: time lost
 another, shorter run, and 0.5 s with the run's own. Translating 900,000 blocks takes 4 to 5 s on six threads; the 180 MB of code they make
 could be kept instead, which would save those seconds of background work and need code without fixed addresses.
 
+## On a Mac
+
+Apple's processors run the console's code themselves, so `cpu/core_apple.cpp` stands behind the same `cpu/core.h` and nothing is translated or kept. A program needs its own x18, 4 KB pages
+and a clock of 19.2 MHz, which a Mac's process cannot have, so it runs in a virtual machine (`cpu/virtual_processor_apple.h`):
+
+- `VirtualMachine` maps what `AddressSpace` holds at the same addresses, once. So memory given back keeps its mapping (`host_pages_apple.cpp`) and only its pages go. All of it can be read, written
+  and run by the program; the rights the console would give are only kept in `AddressSpace`. Memory that is missing still stops the program.
+- `VirtualProcessor` runs the program unprivileged. The vectors only call the host, for a system call, a read of the clock or a fault. It belongs to the thread that makes it: `Core::load` makes
+  it, `Core::leave` ends it, and other threads see no registers.
+- A program that uses it has to be signed with `cpu/hypervisor.entitlements` (`switchport_sign` in CMake).
+- A call to the host costs 770 ns on an M2 ([try-mac.md](try-mac.md)), of which a battle in Sparks of Hope makes 28,000 a picture; the most called ones have to run inside. Not done, and nothing of
+  this has run yet (2026-12-31).
+
 ## Looking inside
 
 - The log channel `first` has everything done for the first time, with the system tick: `code <core> <location> <ns>`,

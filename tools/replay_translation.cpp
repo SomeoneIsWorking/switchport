@@ -94,7 +94,7 @@ void replay(std::span<char *> arguments) {
   const Recording recording = read_recording(arguments[1]);
 
   cpu::Exclusives exclusives(kCores);
-  cpu::TranslatedCode code(exclusives, memory.code());
+  cpu::TranslatedCode code(exclusives, memory);
   if (std::string_view(arguments[2]) != "-") {
     code.remember({.own = arguments[2], .shipped = arguments[3]}, key);
   }

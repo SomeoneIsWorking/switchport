@@ -41,8 +41,10 @@ public:
   /// `run_core` is called on the core's host thread for each turn: load the thread, run, save.
   using RunThread = std::function<void(std::size_t core, Thread &thread)>;
   using StopCore = std::function<void(std::size_t core)>;
+  /// Called on the core's host thread after its last turn.
+  using EndCore = std::function<void(std::size_t core)>;
 
-  Scheduler(RunThread run_thread, StopCore stop_core, Timeline &timeline, bool free_cores);
+  Scheduler(RunThread run_thread, StopCore stop_core, EndCore end_core, Timeline &timeline, bool free_cores);
   ~Scheduler();
   Scheduler(const Scheduler &) = delete;
   Scheduler &operator=(const Scheduler &) = delete;
@@ -115,6 +117,7 @@ private:
 
   RunThread run_thread_;
   StopCore stop_core_;
+  EndCore end_core_;
   Timeline &timeline_;
   bool free_cores_;
 
