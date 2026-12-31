@@ -221,14 +221,25 @@ void GpuDevice::create_instance(std::span<const char *const> extensions) {
                                       .pEngineName = "switchport",
                                       .engineVersion = 1,
                                       .apiVersion = VK_API_VERSION_1_3};
+  std::uint32_t count = 0;
+  vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+  std::vector<VkExtensionProperties> found(count);
+  vkEnumerateInstanceExtensionProperties(nullptr, &count, found.data());
+  std::vector<const char *> wanted(extensions.begin(), extensions.end());
+  VkInstanceCreateFlags flags = 0;
+  // The cards of a driver on top of another interface, as on a Mac, are only listed when asked for.
+  if (has(found, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
+    wanted.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+    flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+  }
   const VkInstanceCreateInfo info{.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
                                   .pNext = nullptr,
-                                  .flags = 0,
+                                  .flags = flags,
                                   .pApplicationInfo = &application,
                                   .enabledLayerCount = 0,
                                   .ppEnabledLayerNames = nullptr,
-                                  .enabledExtensionCount = static_cast<std::uint32_t>(extensions.size()),
-                                  .ppEnabledExtensionNames = extensions.data()};
+                                  .enabledExtensionCount = static_cast<std::uint32_t>(wanted.size()),
+                                  .ppEnabledExtensionNames = wanted.data()};
   check(vkCreateInstance(&info, nullptr, &instance_), "create the Vulkan instance");
   volkLoadInstanceOnly(instance_);
 }
@@ -396,6 +407,10 @@ void GpuDevice::create_device(DriverNeeds needs) {
   features.descriptor_buffer.descriptorBufferCaptureReplay = VK_FALSE;
   features.vulkan12.bufferDeviceAddressCaptureReplay = VK_FALSE;
   features.vulkan12.bufferDeviceAddressMultiDevice = VK_FALSE;
+  // Such a driver wants its limits acknowledged; the name is only declared with the interface's unfinished parts.
+  if (constexpr std::array kPortability{"VK_KHR_portability_subset"}; has_all(found, kPortability)) {
+    add(kPortability);
+  }
   if (shader_use_ == ShaderUse::Plain) {
     PlainCard::limit(features.base.features);
     PlainCard::limit(features.vulkan11);
