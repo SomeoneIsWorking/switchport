@@ -90,10 +90,10 @@ bool refuses_late_functions() {
 }
 
 /// movz and three movk: `value` into a register.
-void load_register(std::vector<std::uint32_t> &code, std::uint32_t to, std::uint64_t value) {
+template <std::uint32_t kTo> void load_register(std::vector<std::uint32_t> &code, std::uint64_t value) {
   for (std::uint32_t half = 0; half < 4; ++half) {
     const auto part = static_cast<std::uint32_t>(value >> (16 * half) & 0xFFFFU);
-    code.push_back((half == 0 ? 0xD2800000U : 0xF2800000U) | half << 21U | part << 5U | to);
+    code.push_back((half == 0 ? 0xD2800000U : 0xF2800000U) | half << 21U | part << 5U | kTo);
   }
 }
 
@@ -112,8 +112,8 @@ std::uint64_t mode_of_new_thread() {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   });
   std::vector<std::uint32_t> code;
-  load_register(code, 19, idle);
-  load_register(code, 2, note);
+  load_register<19>(code, idle);
+  load_register<2>(code, note);
   code.insert(code.end(),
               {
                   0xD2A02000U, // mov x0, #0x1000000
