@@ -60,6 +60,7 @@ bool replaced_image_is_not_found(const GpuDevice &device) {
   const bool kept = &images.use(*large, Intent::Read) == written;
   stream.submit();
   images.next_frame();
+  device.wait_idle();
   return holds(apart && kept, "an image that was replaced is not found by a texture of another size");
 }
 
