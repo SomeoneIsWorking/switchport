@@ -22,6 +22,7 @@ public:
   [[nodiscard]] std::uint64_t vectors() const {
     return own_;
   }
+  /// Where the machine has them, unlike every other address here.
   [[nodiscard]] std::uint64_t tables() const;
 
 private:

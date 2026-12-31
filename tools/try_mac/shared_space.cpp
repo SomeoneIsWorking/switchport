@@ -18,10 +18,11 @@ namespace {
 
 // What macOS leaves free of the console's addresses.
 constexpr std::uint64_t kSpace = 0x7000000000;
-constexpr std::uint64_t kSpaceSize = 0x1000000000;
 constexpr std::uint64_t kGigabyte = std::uint64_t{1} << 30U;
+/// The machine's 64 GB without the first, where this process's own pages go.
+constexpr std::uint64_t kSpaceSize = 63 * kGigabyte;
 constexpr std::uint64_t kHostPage = 0x4000;
-constexpr std::uint32_t kAddressBits = 40;
+constexpr std::uint32_t kAddressBits = 36;
 
 // The first gigabyte has pages of its own, the others are data.
 constexpr std::uint64_t kLevel1 = kSpace;
@@ -46,6 +47,11 @@ constexpr std::uint32_t kFromProgram = 0x400;
 constexpr std::uint32_t kClassRegister = 0x18;
 constexpr std::uint64_t kCounts = 1'000'000;
 constexpr std::uint64_t kLocalCalls = 10'000'000;
+
+/// Where the machine has an address of the space.
+constexpr std::uint64_t machine_address(std::uint64_t address) {
+  return address - kSpace + kGigabyte;
+}
 
 std::uint64_t &word(std::uint64_t address) {
   return *reinterpret_cast<std::uint64_t *>(address);
@@ -88,24 +94,24 @@ public:
   /// Lets the program run the host pages with a function of this process.
   static void share_function(std::uint64_t function) {
     const std::uint64_t first = function / kHostPage * kHostPage;
-    word(kLevel1 + 8 * (first / kGigabyte)) = kLevel2Host | kTable;
-    word(kLevel2Host + 8 * (first % kGigabyte >> 21U)) = kLevel3Host | kTable;
+    word(kLevel1 + 8 * (first / kGigabyte)) = machine_address(kLevel2Host) | kTable;
+    word(kLevel2Host + 8 * (first % kGigabyte >> 21U)) = machine_address(kLevel3Host) | kTable;
     for (std::uint64_t page = first; page < first + kHostPage; page += 0x1000) {
-      word(kLevel3Host + 8 * (page >> 12U & 511U)) = page | kUserCode;
+      word(kLevel3Host + 8 * (page >> 12U & 511U)) = page % kGigabyte | kUserCode;
     }
-    require(hv_vm_map(reinterpret_cast<void *>(first), first, kHostPage, HV_MEMORY_READ | HV_MEMORY_EXEC),
+    require(hv_vm_map(reinterpret_cast<void *>(first), first % kGigabyte, kHostPage, HV_MEMORY_READ | HV_MEMORY_EXEC),
             "map a page of this program");
   }
 
 private:
   static void write_tables() {
     for (std::uint64_t place = kSpace + kGigabyte; place < kSpace + kSpaceSize; place += kGigabyte) {
-      word(kLevel1 + 8 * (place / kGigabyte)) = place | (kUserData & ~std::uint64_t{3}) | kBlock;
+      word(kLevel1 + 8 * (place / kGigabyte)) = machine_address(place) | (kUserData & ~std::uint64_t{3}) | kBlock;
     }
-    word(kLevel1 + 8 * (kSpace / kGigabyte)) = kLevel2 | kTable;
-    word(kLevel2) = kLevel3 | kTable;
-    word(kLevel3 + 8 * ((kVectors - kSpace) >> 12U)) = kVectors | kKernelCode;
-    word(kLevel3 + 8 * ((kCode - kSpace) >> 12U)) = kCode | kUserCode;
+    word(kLevel1 + 8 * (kSpace / kGigabyte)) = machine_address(kLevel2) | kTable;
+    word(kLevel2) = machine_address(kLevel3) | kTable;
+    word(kLevel3 + 8 * ((kVectors - kSpace) >> 12U)) = machine_address(kVectors) | kKernelCode;
+    word(kLevel3 + 8 * ((kCode - kSpace) >> 12U)) = machine_address(kCode) | kUserCode;
   }
 
   static void write_code() {
@@ -195,8 +201,9 @@ void replace_memory(VirtualCore &core) {
   }
   word(kPlace) = 80;
   check(read_by(core, kPlace) == 80, "a replaced page is seen without telling the hypervisor");
-  require(hv_vm_unmap(kPlace, kHostPage), "take a page from the virtual machine");
-  require(hv_vm_map(place, kPlace, kHostPage, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC), "give it back");
+  require(hv_vm_unmap(machine_address(kPlace), kHostPage), "take a page from the virtual machine");
+  require(hv_vm_map(place, machine_address(kPlace), kHostPage, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC),
+          "give it back");
   word(kPlace) = 90;
   check(read_by(core, kPlace) == 90, "a replaced page is seen once it was mapped again");
 }
@@ -243,12 +250,13 @@ void try_shared_space() {
   try {
     const Space space;
     const Machine machine(kAddressBits);
-    require(
-        hv_vm_map(
-            reinterpret_cast<void *>(kSpace), kSpace, kSpaceSize, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC),
-        "map all 64 GB at once");
-    check(true, "all 64 GB go to the virtual machine at once, without memory behind them yet");
-    VirtualCore core({.vectors = kVectors, .enter = kEnter, .tables = kLevel1});
+    require(hv_vm_map(reinterpret_cast<void *>(kSpace),
+                      machine_address(kSpace),
+                      kSpaceSize,
+                      HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC),
+            "map all 63 GB at once");
+    check(true, "all 63 GB go to the virtual machine at once, without memory behind them yet");
+    VirtualCore core({.vectors = kVectors, .enter = kEnter, .tables = machine_address(kLevel1)});
     Space::commit(kData, kHostPage);
     word(kData) = 41;
     core.set_reg(HV_REG_X0, kData);

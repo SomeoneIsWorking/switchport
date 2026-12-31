@@ -65,7 +65,8 @@ could be kept instead, which would save those seconds of background work and nee
 Apple's processors run the console's code themselves, so `cpu/core_apple.cpp` stands behind the same `cpu/core.h` and nothing is translated or kept. A program needs its own x18, 4 KB pages
 and a clock of 19.2 MHz, which a Mac's process cannot have, so it runs in a virtual machine (`cpu/virtual_processor_apple.h`):
 
-- `VirtualMachine` maps what `AddressSpace` holds at the same addresses, once. So memory given back keeps its mapping (`host_pages_apple.cpp`) and only its pages go. All of it can be read, written
+- `VirtualMachine` maps what `AddressSpace` holds at the same addresses, once. A Mac may give a virtual machine no more than 64 GB: the program has 63 of them, and the first is for pages of the port, so its table leads
+  to other addresses inside the machine. Memory given back keeps its mapping (`host_pages_apple.cpp`) and only its pages go. All of it can be read, written
   and run by the program; the rights the console would give are only kept in `AddressSpace`. Memory that is missing still stops the program.
 - `VirtualProcessor` runs the program unprivileged. The vectors only call the host, for a system call, a read of the clock or a fault. It belongs to the thread that makes it: `Core::load` makes
   it, `Core::leave` ends it, and other threads see no registers.

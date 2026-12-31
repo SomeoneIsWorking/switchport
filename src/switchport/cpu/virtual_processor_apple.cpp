@@ -15,8 +15,8 @@ namespace {
 
 constexpr std::uint64_t kHostPage = 0x4000;
 constexpr std::uint64_t kTableOffset = 0x1000;
-/// The console's 39 bits need one more here, for this process's own pages.
-constexpr std::uint32_t kAddressBits = 40;
+/// What every Apple processor offers. The first gigabyte is for this process's own pages, the program has the others.
+constexpr std::uint32_t kAddressBits = 36;
 constexpr std::uint64_t kGigabyte = std::uint64_t{1} << 30U;
 
 // An entry of the table for a gigabyte: valid, inner shareable, accessed.
@@ -60,8 +60,8 @@ void create_machine() {
   require(made, "macOS gives no virtual machine");
 }
 
-void share(std::uint64_t base, std::uint64_t size, hv_memory_flags_t rights) {
-  require(hv_vm_map(reinterpret_cast<void *>(base), base, size, rights), // NOLINT(performance-no-int-to-ptr)
+void share(std::uint64_t base, std::uint64_t at, std::uint64_t size, hv_memory_flags_t rights) {
+  require(hv_vm_map(reinterpret_cast<void *>(base), at, size, rights), // NOLINT(performance-no-int-to-ptr)
           "macOS shares no memory with the virtual machine");
 }
 
@@ -75,17 +75,17 @@ VirtualMachine::VirtualMachine(std::span<const memory::host::Reservation> progra
     code[vector / sizeof(*code) + 1] = kReturn;
   }
   sys_icache_invalidate(code, kVectorsBytes);
-  auto *const table = reinterpret_cast<std::uint64_t *>(tables()); // NOLINT(performance-no-int-to-ptr)
-  table[own_ / kGigabyte] = own_ / kGigabyte * kGigabyte | kOwnBlock;
-  for (const memory::host::Reservation &piece : program) {
-    for (std::uint64_t place = piece.base / kGigabyte; place * kGigabyte < piece.base + piece.size; ++place) {
-      table[place] = place * kGigabyte | kProgramBlock;
-    }
-  }
+  auto *const table = reinterpret_cast<std::uint64_t *>(own_ + kTableOffset); // NOLINT(performance-no-int-to-ptr)
+  table[own_ / kGigabyte] = kOwnBlock;
   create_machine();
-  share(own_, kHostPage, HV_MEMORY_READ | HV_MEMORY_EXEC);
+  share(own_, own_ % kGigabyte, kHostPage, HV_MEMORY_READ | HV_MEMORY_EXEC);
+  std::uint64_t at = kGigabyte;
   for (const memory::host::Reservation &piece : program) {
-    share(piece.base, piece.size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC);
+    share(piece.base, at + piece.base % kGigabyte, piece.size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC);
+    for (std::uint64_t place = piece.base / kGigabyte; place * kGigabyte < piece.base + piece.size; ++place) {
+      table[place] = at | kProgramBlock;
+      at += kGigabyte;
+    }
   }
 }
 
@@ -95,7 +95,7 @@ VirtualMachine::~VirtualMachine() {
 }
 
 std::uint64_t VirtualMachine::tables() const {
-  return own_ + kTableOffset;
+  return own_ % kGigabyte + kTableOffset;
 }
 
 VirtualProcessor::VirtualProcessor(const VirtualMachine &machine) : vectors_(machine.vectors()) {
@@ -103,9 +103,9 @@ VirtualProcessor::VirtualProcessor(const VirtualMachine &machine) : vectors_(mac
   set(HV_SYS_REG_VBAR_EL1, vectors_);
   set(HV_SYS_REG_TTBR0_EL1, machine.tables());
   set(HV_SYS_REG_MAIR_EL1, 0xFF);
-  // 39-bit addresses in 4 KB pages, the upper half unused, and 40-bit ones of the machine; the values Ryujinx uses
-  // (MIT).
-  set(HV_SYS_REG_TCR_EL1, 0x00000012B5193519 | 1U << 23U);
+  // 39-bit addresses in 4 KB pages, the upper half unused, and 36-bit ones of the machine; Ryujinx (MIT) has the
+  // same values with 40.
+  set(HV_SYS_REG_TCR_EL1, 0x00000011B5193519 | 1U << 23U);
   set(HV_SYS_REG_SCTLR_EL1, 0x0000000034D5D925);
   set(HV_SYS_REG_CPACR_EL1, 3U << 20U);
   // The clock of a Mac counts 24 MHz where the console's has 19.2, so the host answers.

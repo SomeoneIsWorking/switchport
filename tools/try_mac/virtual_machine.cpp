@@ -22,6 +22,11 @@ void check(bool holds, const char *what) {
 Machine::Machine(std::uint32_t address_bits) {
   hv_vm_config_t config = nullptr;
   if (address_bits != 0) {
+    std::uint32_t usual = 0;
+    std::uint32_t most = 0;
+    require(hv_vm_config_get_default_ipa_size(&usual), "hv_vm_config_get_default_ipa_size");
+    require(hv_vm_config_get_max_ipa_size(&most), "hv_vm_config_get_max_ipa_size");
+    std::printf("  addresses of a machine: %u bits, at most %u\n", usual, most);
     config = hv_vm_config_create();
     require(hv_vm_config_set_ipa_size(config, address_bits), "hv_vm_config_set_ipa_size");
   }
@@ -41,9 +46,9 @@ VirtualCore::VirtualCore(const Entry &entry) : enter_(entry.enter) {
   set(HV_SYS_REG_VBAR_EL1, entry.vectors);
   set(HV_SYS_REG_TTBR0_EL1, entry.tables);
   set(HV_SYS_REG_MAIR_EL1, 0xFF);
-  // 39-bit addresses in 4 KB pages, the upper half unused, and 40-bit ones of the machine; the values Ryujinx uses
-  // (MIT).
-  set(HV_SYS_REG_TCR_EL1, 0x00000012B5193519 | 1U << 23U);
+  // 39-bit addresses in 4 KB pages, the upper half unused, and 36-bit ones of the machine; Ryujinx (MIT) has the
+  // same values with 40.
+  set(HV_SYS_REG_TCR_EL1, 0x00000011B5193519 | 1U << 23U);
   set(HV_SYS_REG_SCTLR_EL1, 0x0000000034D5D925);
   set(HV_SYS_REG_CPACR_EL1, 3U << 20U);
   set(HV_SYS_REG_SPSR_EL1, 0);

@@ -13,8 +13,8 @@ namespace switchport::memory::host {
 namespace {
 
 /// macOS holds 0x1000000000 to 0x7000000000 for itself and puts its libraries below; the rest of the console's 39 bits
-/// is free.
-constexpr std::uint64_t kFreeBase = 0x7000000000;
+/// is free. The first gigabyte stays out, as a virtual machine has 64 GB for this and for pages of the port.
+constexpr std::uint64_t kFreeBase = 0x7040000000;
 /// A page of an Apple processor, four of the console's.
 constexpr std::uint64_t kHostPage = 0x4000;
 /// So that giving back memory that was never used does not take much of it first.
