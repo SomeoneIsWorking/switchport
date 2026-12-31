@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 namespace switchport::kernel {
 
@@ -88,6 +89,58 @@ bool refuses_late_functions() {
   return false;
 }
 
+/// movz and three movk: `value` into a register.
+void load_register(std::vector<std::uint32_t> &code, std::uint32_t to, std::uint64_t value) {
+  for (std::uint32_t half = 0; half < 4; ++half) {
+    const auto part = static_cast<std::uint32_t>(value >> (16 * half) & 0xFFFFU);
+    code.push_back((half == 0 ? 0xD2800000U : 0xF2800000U) | half << 21U | part << 5U | to);
+  }
+}
+
+/// The floating-point mode of a thread whose creator flushes tiny numbers to zero.
+std::uint64_t mode_of_new_thread() {
+  constexpr std::uint64_t kNone = ~std::uint64_t{0};
+  std::atomic<std::uint64_t> mode = kNone;
+  Process process({.memory_limit = std::uint64_t{64} << 20U}, [](std::string_view) {
+    return nullptr;
+  });
+  const std::uint64_t idle = process.expose("idle", [](cpu::Core &) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  });
+  const std::uint64_t note = process.expose("note", [&](cpu::Core &core) {
+    mode = core.x(0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  });
+  std::vector<std::uint32_t> code;
+  load_register(code, 19, idle);
+  load_register(code, 2, note);
+  code.insert(code.end(),
+              {
+                  0xD2A02000U, // mov x0, #0x1000000
+                  0xD51B4400U, // msr fpcr, x0
+                  0x10000141U, // adr x1, the new thread
+                  0xD2800003U, // mov x3, #0
+                  0x52800584U, // mov w4, #44
+                  0x52800025U, // mov w5, #1
+                  0xD4000101U, // svc CreateThread
+                  0x2A0103E0U, // mov w0, w1
+                  0xD4000121U, // svc StartThread
+                  0xD503201FU, // nop
+                  0xD63F0260U, // blr x19
+                  0x17FFFFFFU, // b to the call
+                  0xAA0003F4U, // mov x20, x0
+                  0xD53B4400U, // mrs x0, fpcr
+                  0xD63F0280U, // blr x20
+                  0x17FFFFFEU, // b to mrs
+              });
+  const std::uint64_t entry = process.add_page();
+  process.write_code(entry, code);
+  const RunningProgram running(process, entry);
+  while (mode == kNone && !process.wait(std::chrono::milliseconds(1))) {
+  }
+  return mode;
+}
+
 int check(bool holds, const char *what) {
   std::printf("%s: %s\n", holds ? "holds" : "FAILS", what);
   return holds ? 0 : 1;
@@ -100,7 +153,8 @@ int run() {
   close(wrong, true);
   return check(right.calls >= 3 && right.late == 0, "no call runs once the program is gone") +
          check(wrong.late > 0, "an owner destroyed before the program ends is found") +
-         check(refuses_late_functions(), "a host function made after the start is refused");
+         check(refuses_late_functions(), "a host function made after the start is refused") +
+         check(mode_of_new_thread() == 0x1000000, "a new thread flushes tiny numbers to zero as its creator does");
 }
 
 } // namespace

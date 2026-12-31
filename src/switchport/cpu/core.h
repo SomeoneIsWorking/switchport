@@ -105,6 +105,8 @@ public:
   /// Where a supervisor call goes on when it is done.
   void set_pc(std::uint64_t address);
   [[nodiscard]] std::uint64_t thread_pointer() const;
+  [[nodiscard]] std::uint32_t fpcr() const;
+  [[nodiscard]] std::uint32_t fpsr() const;
 
 private:
   friend class TranslatedCode;

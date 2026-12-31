@@ -282,4 +282,12 @@ std::uint64_t Core::thread_pointer() const {
   return callbacks_->tpidrro;
 }
 
+std::uint32_t Core::fpcr() const {
+  return translator_->jit.GetFpcr();
+}
+
+std::uint32_t Core::fpsr() const {
+  return translator_->jit.GetFpsr();
+}
+
 } // namespace switchport::cpu

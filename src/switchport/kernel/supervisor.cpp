@@ -177,6 +177,9 @@ void create_thread(const Call &call) {
   }
   const auto thread =
       call.process.create_thread(call.arg(1), call.arg(2), call.arg(3), static_cast<int>(call.arg(4)), core);
+  // The console's kernel gives a new thread its creator's floating-point mode.
+  thread->context.fpcr = call.core.fpcr();
+  thread->context.fpsr = call.core.fpsr();
   thread->handle = call.process.add_handle(thread);
   call.result(kSuccess);
   call.output(1, thread->handle);
