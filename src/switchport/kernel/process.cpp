@@ -5,6 +5,7 @@
 #include <lucent/log.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <format>
 #include <stdexcept>
@@ -158,6 +159,10 @@ void Process::watch(std::uint64_t address) {
         std::string text;
         for (std::size_t index = 0; index < 9; ++index) {
           text += std::format(" {}", describe_argument(core.x(index)));
+        }
+        text += "; s0 to s3, s8 to s11";
+        for (const std::size_t index : {0, 1, 2, 3, 8, 9, 10, 11}) {
+          text += std::format(" {:.4g}", std::bit_cast<float>(static_cast<std::uint32_t>(core.v(index)[0])));
         }
         lucent::info("watch", "#{} {} from {}:{}", current(core).id, locate(address), locate(core.x(30)), text);
         core.set_pc(moved);
